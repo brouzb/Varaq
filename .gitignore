@@ -1,0 +1,19 @@
+# Dependencies & frontend builds
+node_modules/
+dist/
+dist-installers/
+coverage/
+
+# Rust / Tauri build artifacts
+src-tauri/target/
+src-tauri/gen/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+.vscode/
+.idea/
+.env
+.env.*

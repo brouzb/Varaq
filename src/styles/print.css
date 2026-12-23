@@ -1,0 +1,74 @@
+@media print {
+  @page {
+    margin: 16mm 14mm;
+  }
+
+  html,
+  body,
+  .app-shell,
+  .reader-workspace,
+  .doc-scroller {
+    height: auto !important;
+    width: 100% !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+
+  .toolbar,
+  .toolbar-hover-zone,
+  .outline-sidebar,
+  .find-bar,
+  .drop-overlay,
+  .toast-banner,
+  .copy-code-btn,
+  .heading-anchor,
+  .empty-state {
+    display: none !important;
+  }
+
+  .doc-scroller {
+    padding: 0 !important;
+  }
+
+  .markdown-body {
+    max-width: 100% !important;
+    color: #111111 !important;
+    --text-primary: #111111;
+    --text-secondary: #333333;
+    --text-muted: #555555;
+    --bg-surface: #ffffff;
+    --bg-code: #f6f8fa;
+    --bg-inline-code: #eff1f3;
+    --bg-table-stripe: #f8f9fb;
+    --bg-blockquote: #f4f7fb;
+    --border-hairline: #d0d7de;
+    --border-strong: #adb5bd;
+    --accent: #005cc5;
+    --accent-bright: #005cc5;
+    --hljs-text: #1f2328;
+  }
+
+  .markdown-body h1,
+  .markdown-body h2,
+  .markdown-body h3,
+  .markdown-body h4,
+  .markdown-body h5,
+  .markdown-body h6 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .markdown-body .code-block-wrapper,
+  .markdown-body pre,
+  .markdown-body blockquote,
+  .markdown-body tr,
+  .markdown-body img {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .markdown-body .table-scroll {
+    overflow: visible !important;
+  }
+}
