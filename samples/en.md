@@ -1,6 +1,6 @@
-# MDView English Specification Sample
+# Varaq English Specification Sample
 
-Welcome to **MDView**, a fast, read-only, 100% offline Markdown viewer for Windows 10 and Windows 11 with first-class Persian (RTL/BiDi) and English typography[^1].
+Welcome to **Varaq**, a fast, read-only, 100% offline Markdown viewer for Windows 10 and Windows 11 with first-class Persian (RTL/BiDi) and English typography[^1].
 
 ## Core Capabilities
 
@@ -36,6 +36,6 @@ pub fn render_status(files_open: usize) -> String {
 - Mixed BiDi sample: [mixed.md](./mixed.md)
 - External project link: [Tauri Framework](https://v2.tauri.app)
 
-![MDView Architecture Diagram](./assets/diagram.png)
+![Varaq Architecture Diagram](./assets/diagram.png)
 
 [^1]: Footnotes automatically mirror direction and alignment based on the active document direction.

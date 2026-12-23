@@ -6,7 +6,7 @@
 
 | ابزار | زبان پیاده‌سازی | پشتیبانی فارسی | وضعیت |
 | --- | --- | --- | --- |
-| MDView | Rust + TypeScript | بومی و کامل | آماده |
+| Varaq | Rust + TypeScript | بومی و کامل | آماده |
 | QuickPreview | C# | محدود | آزمایشی |
 | LegacyPad | C++ | بدون BiDi | منسوخ |
 

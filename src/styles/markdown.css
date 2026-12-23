@@ -511,12 +511,12 @@
 }
 
 /* CSS Custom Highlight API for Find in Document (preserves Persian text nodes & cursive ligatures) */
-::highlight(mdview-find) {
+::highlight(varaq-find) {
   background-color: rgba(255, 204, 0, 0.36);
   color: inherit;
 }
 
-::highlight(mdview-find-active) {
+::highlight(varaq-find-active) {
   background-color: rgba(255, 149, 0, 0.72);
   color: #1d1d1f;
 }

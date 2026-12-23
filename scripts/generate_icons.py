@@ -1,4 +1,4 @@
-"""Generate clean Apple-HIG-inspired MDView PNGs and multi-size Windows ICO."""
+"""Generate clean Apple-HIG-inspired Varaq PNGs and multi-size Windows ICO."""
 
 from pathlib import Path
 from PIL import Image, ImageDraw

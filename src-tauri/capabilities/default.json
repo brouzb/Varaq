@@ -1,13 +1,17 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Minimal capabilities for MDView reader windows",
-  "windows": ["main", "doc-*"],
+  "description": "Minimal capabilities for Varaq reader and studio windows",
+  "windows": [
+    "main",
+    "doc-*"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-set-title",
     "core:window:allow-show",
     "core:window:allow-set-focus",
-    "dialog:allow-open"
+    "dialog:allow-open",
+    "dialog:allow-save"
   ]
 }

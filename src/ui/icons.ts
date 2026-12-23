@@ -1,8 +1,15 @@
 function svgIcon(paths: string): string {
-  return `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  return (
+    '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    paths +
+    '</svg>'
+  );
 }
 
 export const ICONS = {
+  home: svgIcon(
+    '<path d="M3.2 9.4 10 3.6l6.8 5.8"/><path d="M5.2 8.2V16a1 1 0 0 0 1 1h7.6a1 1 0 0 0 1-1V8.2"/>',
+  ),
   folderOpen: svgIcon(
     '<path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h3.4l1.6 1.8H16A1.5 1.5 0 0 1 17.5 7.3v7.2A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5V5.5Z"/>',
   ),
@@ -36,4 +43,21 @@ export const ICONS = {
   check: svgIcon('<path d="m4.5 10.5 3.6 3.6 7.4-8.2"/>'),
   arrowLeft: svgIcon('<path d="M12.5 5 7.5 10l5 5"/>'),
   arrowRight: svgIcon('<path d="m7.5 5 5 5-5 5"/>'),
+  save: svgIcon(
+    '<path d="M4 3.5h9.5L16.5 6.5v10a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1Z"/><path d="M6.5 3.5v4.5h6V3.5M6.5 17.5v-5h7v5"/>',
+  ),
+  convert: svgIcon(
+    '<path d="M4.5 7.5h11l-2.8-2.8M15.5 12.5h-11l2.8 2.8"/>',
+  ),
+  newDoc: svgIcon(
+    '<path d="M5.5 2.8h6l3.5 3.5v10.9A1.3 1.3 0 0 1 13.7 18.5H5.5a1.3 1.3 0 0 1-1.3-1.3V4.1a1.3 1.3 0 0 1 1.3-1.3Z"/><path d="M10 9v5M7.5 11.5h5"/>',
+  ),
+  undo: svgIcon('<path d="M5.5 8.5H13a3.5 3.5 0 1 1 0 7H9M5.5 8.5l3-3M5.5 8.5l3 3"/>'),
+  redo: svgIcon('<path d="M14.5 8.5H7a3.5 3.5 0 1 0 0 7h4M14.5 8.5l-3-3M14.5 8.5l-3 3"/>'),
+  exportHtml: svgIcon(
+    '<path d="M10 3.5v8.5M6.5 7l3.5-3.5L13.5 7M4 13.5v2a1.5 1.5 0 0 0 1.5 1.5h9a1.5 1.5 0 0 0 1.5-1.5v-2"/>',
+  ),
+  help: svgIcon(
+    '<circle cx="10" cy="10" r="7"/><path d="M7.9 7.8a2.2 2.2 0 0 1 4.2.7c0 1.4-2.1 1.7-2.1 3"/><circle cx="10" cy="14.2" r="0.6" fill="currentColor" stroke="none"/>',
+  ),
 };

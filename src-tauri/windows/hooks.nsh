@@ -1,5 +1,5 @@
 !macro NSIS_HOOK_POSTINSTALL
-  ; Register under Applications\mdview.exe so Windows "Open with" always lists MDView
+  ; Register under Applications\Varaq.exe so Windows "Open with" always lists Varaq
   WriteRegStr SHCTX "Software\Classes\Applications\${MAINBINARYNAME}.exe" "FriendlyAppName" "${PRODUCTNAME}"
   WriteRegStr SHCTX "Software\Classes\Applications\${MAINBINARYNAME}.exe\DefaultIcon" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
   WriteRegStr SHCTX "Software\Classes\Applications\${MAINBINARYNAME}.exe\shell\open" "" "Open with ${PRODUCTNAME}"
@@ -13,9 +13,9 @@
 
 !macro NSIS_HOOK_POSTUNINSTALL
   ; Clean up backup metadata values left by APP_UNASSOCIATE and Applications registration
-  DeleteRegValue SHCTX "Software\Classes\.md" "MDViewMarkdown_backup"
-  DeleteRegValue SHCTX "Software\Classes\.markdown" "MDViewMarkdown_backup"
-  DeleteRegValue SHCTX "Software\Classes\.mdown" "MDViewMarkdown_backup"
+  DeleteRegValue SHCTX "Software\Classes\.md" "VaraqMarkdown_backup"
+  DeleteRegValue SHCTX "Software\Classes\.markdown" "VaraqMarkdown_backup"
+  DeleteRegValue SHCTX "Software\Classes\.mdown" "VaraqMarkdown_backup"
   DeleteRegKey SHCTX "Software\Classes\Applications\${MAINBINARYNAME}.exe"
 
   !insertmacro UPDATEFILEASSOC

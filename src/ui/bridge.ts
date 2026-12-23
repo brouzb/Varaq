@@ -1,7 +1,7 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow, type DragDropEvent } from '@tauri-apps/api/webviewWindow';
-import { open } from '@tauri-apps/plugin-dialog';
+import { open, save } from '@tauri-apps/plugin-dialog';
 import type { DirectionMode } from '../markdown/bidi';
 
 export interface RecentFileEntry {
@@ -17,6 +17,7 @@ export interface PersistedState {
   zoom: number;
   sidebarOpen: boolean;
   sidebarWidth?: number;
+  overwriteExisting?: boolean;
 }
 
 export interface StartupContext {
@@ -39,6 +40,44 @@ export interface FileErrorPayload {
   message?: string;
 }
 
+export interface EditorImageRef {
+  alt: string;
+  markdownPath: string;
+}
+
+export interface ConvertProgressEvent {
+  current: number;
+  total: number;
+  queued?: number;
+  file: string;
+}
+
+export interface ConvertItemEvent {
+  status: 'ok' | 'exists' | 'skip' | 'error';
+  file: string;
+  folder: string;
+  target: string;
+  detail: string;
+  canEdit: boolean;
+}
+
+export interface ConvertDoneEvent {
+  ok: number;
+  exists: number;
+  skip: number;
+  err: number;
+  total?: number;
+  cancelled: boolean;
+}
+
+export interface EnqueueResult {
+  added: number;
+  ignored: number;
+  duplicates: number;
+  totalInRun: number;
+  wasAlreadyRunning: boolean;
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
@@ -56,6 +95,36 @@ export async function getStartupContext(): Promise<StartupContext> {
 
 export async function openMarkdownFile(path: string): Promise<OpenedDocument> {
   return invoke<OpenedDocument>('open_markdown_file', { path });
+}
+
+export async function saveMarkdownFile(path: string, content: string): Promise<OpenedDocument> {
+  return invoke<OpenedDocument>('save_markdown_file', { path, content });
+}
+
+export async function exportHtmlFile(path: string, html: string): Promise<string> {
+  return invoke<string>('export_html_file', { path, html });
+}
+
+export async function resolveEditorImagePath(
+  docPath: string | null,
+  imagePath: string,
+): Promise<EditorImageRef> {
+  return invoke<EditorImageRef>('resolve_editor_image_path', { docPath, imagePath });
+}
+
+export async function startConversion(
+  paths: string[],
+  overwrite: boolean,
+): Promise<EnqueueResult> {
+  return invoke<EnqueueResult>('start_conversion', { paths, overwrite });
+}
+
+export async function cancelConversion(): Promise<void> {
+  return invoke<void>('cancel_conversion');
+}
+
+export async function revealInExplorer(path: string): Promise<void> {
+  return invoke<void>('reveal_in_explorer', { path });
 }
 
 export async function resolveAndOpenRelative(
@@ -85,6 +154,7 @@ export async function updatePreferences(patch: {
   zoom?: number;
   sidebarOpen?: boolean;
   sidebarWidth?: number;
+  overwriteExisting?: boolean;
 }): Promise<PersistedState> {
   return invoke<PersistedState>('update_preferences', { patch });
 }
@@ -114,10 +184,62 @@ export async function pickMarkdownFileDialog(): Promise<string | null> {
     directory: false,
     filters: [
       {
+        name: 'Markdown, PDF & EPUB',
+        extensions: ['md', 'markdown', 'mdown', 'pdf', 'epub'],
+      },
+      {
         name: 'Markdown',
         extensions: ['md', 'markdown', 'mdown'],
       },
     ],
+  });
+  return typeof result === 'string' ? result : null;
+}
+
+export async function pickSaveMarkdownDialog(defaultName: string): Promise<string | null> {
+  const result = await save({
+    defaultPath: defaultName,
+    filters: [{ name: 'Markdown', extensions: ['md', 'markdown', 'mdown'] }],
+  });
+  return typeof result === 'string' ? result : null;
+}
+
+export async function pickSaveHtmlDialog(defaultName: string): Promise<string | null> {
+  const result = await save({
+    defaultPath: defaultName,
+    filters: [{ name: 'HTML Document', extensions: ['html', 'htm'] }],
+  });
+  return typeof result === 'string' ? result : null;
+}
+
+export async function pickConvertFilesDialog(): Promise<string[]> {
+  const result = await open({
+    multiple: true,
+    directory: false,
+    filters: [
+      { name: 'PDF & EPUB', extensions: ['pdf', 'epub'] },
+      { name: 'PDF Documents', extensions: ['pdf'] },
+      { name: 'EPUB Books', extensions: ['epub'] },
+    ],
+  });
+  if (Array.isArray(result)) return result;
+  if (typeof result === 'string') return [result];
+  return [];
+}
+
+export async function pickConvertFolderDialog(): Promise<string | null> {
+  const result = await open({
+    multiple: false,
+    directory: true,
+  });
+  return typeof result === 'string' ? result : null;
+}
+
+export async function pickImageFileDialog(): Promise<string | null> {
+  const result = await open({
+    multiple: false,
+    directory: false,
+    filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'] }],
   });
   return typeof result === 'string' ? result : null;
 }
@@ -139,6 +261,30 @@ export async function onFileChanged(
   handler: (doc: OpenedDocument) => void,
 ): Promise<UnlistenFn> {
   return listen<OpenedDocument>('file-changed', (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function onConvertProgress(
+  handler: (evt: ConvertProgressEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<ConvertProgressEvent>('convert-progress', (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function onConvertItem(
+  handler: (evt: ConvertItemEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<ConvertItemEvent>('convert-item', (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function onConvertDone(
+  handler: (evt: ConvertDoneEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<ConvertDoneEvent>('convert-done', (event) => {
     handler(event.payload);
   });
 }

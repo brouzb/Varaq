@@ -38,7 +38,7 @@ console.log(`Loaded v${config.version} on port ${config.ports[0]}`);
 
 ```json
 {
-  "productName": "MDView",
+  "productName": "Varaq",
   "version": "0.1.0",
   "offline": true,
   "maxRecentFiles": 10

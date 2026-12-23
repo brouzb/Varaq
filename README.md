@@ -1,120 +1,82 @@
-# MDView
+# Varaq
 
-**A lightweight, offline-first Windows Markdown viewer built to fix broken Persian (Farsi) RTL and mixed BiDi documents — without Electron bloat.**
+[![Release](https://img.shields.io/github/v/release/brouzb/Varaq?style=flat-square&color=0B57D0)](https://github.com/brouzb/Varaq/releases/latest) [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0B57D0?style=flat-square)](https://github.com/brouzb/Varaq/releases/latest) [![License: MIT](https://img.shields.io/badge/license-MIT-137333?style=flat-square)](LICENSE)
 
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)](#installation)
-[![Stack](https://img.shields.io/badge/Tauri%202-Rust%20%2B%20WebView2-24C8DB)](#architecture--tech-stack)
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+**[Download Latest Windows Installer (v0.3.0)](https://github.com/brouzb/Varaq/releases/latest)** — 3.57 MB NSIS setup or 5.22 MB MSI, 100% offline.
 
----
-
-## The Problem MDView Solves
-
-Most Markdown viewers treat RTL and mixed Persian/English text as an afterthought. If you regularly read Persian technical docs, AI outputs, or long Markdown books on Windows, you have likely run into these exact failures:
-
-| Common Failure in Typical Viewers | How MDView Fixes It |
-| :--- | :--- |
-| **Scrambled mixed sentences:** English terms, Windows paths (`C:\docs\a.md`), URLs, shortcuts (`Ctrl+O`), and math jump out of order inside Persian sentences, flipping trailing punctuation. | Auto-detects document and per-block direction (`dir="auto"` after stripping YAML frontmatter/code) and isolates inline LTR technical spans with `<bdi dir="ltr">` while leaving trailing RTL punctuation intact. |
-| **Broken cursive ligatures & ZWNJ (نیم‌فاصله):** Negative `letter-spacing` on headings or `<mark>` DOM splits during `Ctrl+F` detach Persian letters and corrupt shaping. | Enforces `letter-spacing: 0` on all `:lang(fa)` text and uses the **CSS Custom Highlight API** (`CSS.highlights`) so search never splits text nodes. |
-| **Inconsistent numerals:** Either every number turns Persian (even inside code blocks and English prose) or digits stay awkwardly Latin inside Persian text. | Bundles the official `Vazirmatn` variable WOFF2 (preserving OpenType `ss01`) mapped via `unicode-range` — Persian prose displays Persian digits visually while code blocks, English spans, copy/paste, and `Ctrl+F` keep clean unmodified text (and search matches `1405` / `۱۴۰۵` interchangeably). |
-| **Broken RTL structure:** Blockquote borders stay on the left, nested lists and task checkboxes fail to mirror, code blocks invert, and wide tables overflow. | Uses logical CSS properties for mirroring lists, task checkboxes, blockquotes, tables (with horizontal scroll wrappers), and footnotes — while forcing `pre`/`code`/`kbd` strictly LTR and left-aligned with `highlight.js`. |
-| **Heavy Electron apps & online font dependencies:** Slow startup, large disk/RAM usage, and fonts/CDNs that break offline. | Built with **Tauri 2 (Rust + WebView2)** and strict Vanilla TypeScript — zero remote fonts or CDNs at runtime, ~2.6 MiB NSIS installer, ~3.7 MiB MSI installer, ~308 kB JS bundle (~110 kB gzipped), and ~1.1 s cold start measured on Windows 10. |
-| **Painful reading of long books & structured outputs:** Losing your scroll spot, truncated outline titles, no way to copy a full section cleanly, or losing track of what you already copied. | Saves **per-file scroll position**, offers a **resizable left outline sidebar** with full-title tooltips and auto-follow, adds **one-click section copy** with exact **character counts**, marks previously copied headings **green** and the **last copied heading amber/orange**, and provides **Back/Forward** navigation across linked `.md` files. |
+**A lightweight, offline-first Windows Markdown reader, visual studio, and native PDF/EPUB-to-Markdown converter — built to fix broken Persian (RTL) and mixed BiDi workflows without Electron bloat.**
 
 ---
 
-## Key Features
+## The Problems Varaq Solves
 
-- **100% Offline at Runtime:** Zero telemetry, zero CDNs, zero remote fonts. Embedded local `.woff2` variable fonts (`Vazirmatn` v33.0.3, `Inter Variable`, `JetBrains Mono Variable` — ~379 kB total).
-- **Long-Document & AI-Workflow Ergonomics:**
-  - **Resizable Left Outline Sidebar:** Drag the divider to resize (`220px–520px`, persisted across sessions), double-click to reset, hover for full titles, and follow the active heading automatically while scrolling.
-  - **Section Copy + Character Count + Dual-Color State:** Copies a heading together with its full subsection Markdown source (computed via `markdown-it` token line maps so `#` inside fenced code blocks never truncates a section). Previously copied items stay **green**; the **most recently copied item** stands out in **amber/orange**.
-  - **Per-File Scroll Memory & Direction Override:** Remembers both your reading position and `Auto` / `LTR` / `RTL` override per file in atomic `%APPDATA%\com.mdview.viewer\state.json`.
-  - **Back / Forward Navigation (`Alt+Left` / `Alt+Right`):** Jump through relative `.md` links and navigate back cleanly.
-- **Native Windows Experience:**
-  - Native Windows title bar with **Windows 11 Mica** backdrop and clean solid fallback on **Windows 10**.
-  - Automatic Light / Dark / System theme sync, `Ctrl+P` RTL-aware Print/PDF export, zoom (`60%–250%`), and localized UI chrome (English / Persian based on system locale).
-  - **Single-Instance Multi-Window:** Opening a second file spawns a new reader window without lingering duplicate processes.
-  - **Live Reload on Disk Edits:** Watches the active file's folder with 140 ms debouncing and case-insensitive filename matching on Windows while preserving scroll position.
-  - **Encoding & Format Support:** Opens `.md`, `.markdown`, and `.mdown` files (up to 50 MB) in UTF-8 (with/without BOM), UTF-16 LE, and UTF-16 BE.
-- **Hardened Security Model:**
-  - No `tauri-plugin-fs` exposed to frontend JS; all file reads go through audited Rust commands with extension allowlisting.
-  - Strict `DOMPurify` sanitization (no inline `style` attributes, no `<script>`/`<iframe>`/`<svg>`/`javascript:` links).
-  - Tauri `asset:` protocol starts with an empty scope and only allows the opened document's folder for local relative images.
-  - External URLs are allowlisted in Rust (`http://`, `https://`, `mailto:` only).
+Working with long technical books, AI outputs, PDFs, EPUBs, and bilingual Persian/English Markdown on Windows usually forces you into three separate, broken tools. Varaq solves each failure directly:
+
+| Pain Point in Existing Tools | How Varaq Solves It |
+| --- | --- |
+| **Broken Persian RTL & mixed BiDi text:** English terms, Windows paths (`C:\docs\a.md`), shortcuts (`Ctrl+S`), and math scramble inside Persian sentences and flip punctuation. | Auto-detects document and block direction (`dir="auto"`) and isolates inline technical LTR spans with `<bdi dir="ltr">` while preserving trailing RTL punctuation. |
+| **Detached cursive letters & broken ZWNJ (نیم‌فاصله):** Negative `letter-spacing` or `<mark>` DOM splits during `Ctrl+F` break Persian letter shaping. | Enforces `letter-spacing: 0` on all `:lang(fa)` text and uses the **CSS Custom Highlight API (`CSS.highlights`)** so search never splits text nodes and matches `1405` / `۱۴۰۵` interchangeably. |
+| **Fragmented PDF/EPUB → Markdown workflow:** Converting books requires Python scripts, online converters (privacy risk), or bloated desktop suites that overwrite your edited notes. | Bundles a **100% native Rust offline converter** for `.pdf` (`pdf-inspector`) and `.epub` (pure-Rust OPF spine parser + DRM detection + Persian `ی/ک` normalization) with batch progress, Cancel, and **non-destructive protection** for existing `.md` files. |
+| **Intimidating Markdown editing for everyday writing:** Most readers are strictly read-only, while heavy editors lag on long books and stack broken `****` markers. | Adds an instant **`Read | Split | Edit`** mode with a smart formatting toolbar (word & ZWNJ auto-detection, partial bold splitting, visual Table Builder, Starter Templates, interactive preview checkboxes, atomic save, and offline HTML export). |
+| **Losing track when reading or copying long books:** Truncated outlines, lost scroll positions, and forgetting which chapter you already copied into an AI prompt. | Saves per-file scroll position and direction, provides a resizable left Outline with full-title tooltips, one-click section copy + exact character counts, and dual-color tracking (**green** for previously copied, **amber** for last copied) plus one-click Reset. |
+| **Heavy Electron apps & online font dependencies:** 150 MB+ installers, slow cold starts, and CDN fonts that fail offline. | Built with **Tauri 2 (Rust + WebView2)** and **strict Vanilla TypeScript** — bundled variable WOFF2 fonts (`Vazirmatn` v33.0.3 with `ss01`, `Inter`, `JetBrains Mono`), zero telemetry, and clean Google Material 3 tonal UI with Windows 11 Mica and Windows 10 solid fallback. |
 
 ---
 
-## Installation
+## Key Capabilities
 
-Download the latest Windows installer from the **[Releases](../../releases)** page:
-
-- **`MDView_x.y.z_x64-setup.exe` (NSIS — Recommended):** Per-user install under `%LOCALAPPDATA%` (no admin rights needed), registers `.md`, `.markdown`, and `.mdown` file associations and the *"Open with MDView"* menu entry.
-- **`MDView_x.y.z_x64_en-US.msi` (WiX MSI):** Per-user by default, with interactive support for managed per-machine / all-users installs.
-
-> **Windows SmartScreen Note:** Because open-source builds are currently unsigned, Windows SmartScreen may show a warning on first run (*More info → Run anyway*). You can inspect the build workflow in [`.github/workflows/release.yml`](.github/workflows/release.yml) or build from source below.
-
-### Making MDView the Default `.md` Viewer
-Windows 10/11 protects `UserChoice` associations so installers do not silently override existing defaults. After installing:
-1. Right-click any `.md` file → **Open with** → **Choose another app** → select **MDView** → **Always**.
-2. Or click **"Make MDView default for .md"** on MDView's empty start screen to jump directly to Windows Default Apps.
+- **Three Seamless Modes (`Read | Split | Edit`):** Stay in distraction-free `Read` mode by default, or press `Ctrl+E` to edit side-by-side with live BiDi-accurate preview and a resizable split divider.
+- **Native Rust PDF & EPUB Converter:** Drag and drop `.pdf`, `.epub`, or entire folders anywhere onto the window. Outputs clean `.md` right beside each source file without Python or internet access.
+- **Smart Formatting Studio:** Caret-aware Bold/Italic/Code/Strikethrough (no need to select exact words), clean heading/list switching, `Clear Format`, smart `Enter`/`Tab` list indentation, visual Table Builder, Starter Templates, and standalone BiDi HTML export.
+- **Long-Book Ergonomics:** Resizable left Outline sidebar (220px–520px), section copy with character counts and dual-color state, Outline-to-Editor jump, Back/Forward navigation (`Alt+Left` / `Alt+Right`), and per-file scroll memory.
+- **Hardened Offline Security:** No `tauri-plugin-fs` exposed to frontend JS; all reads, atomic writes, and conversions run in audited Rust commands with extension allowlisting, strict `DOMPurify` sanitization, and zero inline styles in production CSP.
 
 ---
 
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
-| :--- | :--- |
-| `Ctrl+O` | Open Markdown file |
-| `Ctrl+F` | Find in document (Persian / Arabic / ASCII digits match interchangeably) |
+| --- | --- |
+| `Ctrl+O` | Open Markdown, PDF, or EPUB |
+| `Ctrl+N` | New document from Starter Templates |
+| `Ctrl+E` | Cycle `Read` → `Split` → `Edit` mode |
+| `Ctrl+S` / `Ctrl+Shift+S` | Save / Save As (atomic write) |
+| `Ctrl+F` | Find in document (Persian / Arabic / ASCII digits match) |
+| `Ctrl+B` / `Ctrl+I` / `Ctrl+K` | Bold / Italic / Insert Link (in Studio) |
+| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Toggle H1 / H2 / H3 (in Studio) |
 | `Ctrl+\` | Toggle Outline sidebar |
 | `Alt+Left` / `Alt+Right` | Navigate Back / Forward across linked `.md` files |
-| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom in / Zoom out / Reset (`100%`) |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom in / Zoom out / Reset (100%) |
 | `Ctrl+P` | Print / Save as PDF (RTL-aware) |
 
 ---
 
-## Architecture & Tech Stack
+## Architecture
 
-- **Shell & Backend:** Tauri 2 (Rust + WebView2), `notify` (live reload), `window-vibrancy` (Mica), `sys-locale`, `tauri-plugin-single-instance`, `tauri-plugin-dialog`, `tauri-plugin-opener`.
-- **Frontend:** Strict Vanilla TypeScript + Vite 8 (no UI framework runtime), `markdown-it` (+ `footnote`, `task-lists`), `DOMPurify`, `highlight.js` (core + 23 language grammars).
-- **Fonts:** `vazirmatn` v33.0.3 (official variable WOFF2 with `ss01`), `@fontsource-variable/inter`, `@fontsource-variable/jetbrains-mono`.
-
-For deeper technical details and QA verification logs, see **[DECISIONS.md](DECISIONS.md)** and **[TEST_REPORT.md](TEST_REPORT.md)** (note: the archived test report documents the initial `v0.1.0` QA baseline).
+- **Backend (`src-tauri/src/`):** Modular Rust modules — `lib.rs`, `commands.rs`, `window.rs`, `files.rs`, `state.rs`, `watcher.rs`, and `convert/` (`mod.rs`, `pdf.rs`, `epub.rs`, `html_md.rs`, `persian.rs`).
+- **Frontend (`src/`):** Strict Vanilla TypeScript + Vite — `markdown/` (BiDi + `markdown-it` + `DOMPurify` + `highlight.js`), `editor/` (`ops.ts`, `templates.ts`, `htmlExport.ts`), and `ui/` (`app.ts`, `studioController.ts`, `studioToolbar.ts`, `convertPanel.ts`, `modals.ts`, `find.ts`, `bridge.ts`).
 
 ## Building from Source
 
-Prerequisites: **Node.js 20+**, **Rust stable (`x86_64-pc-windows-msvc`)**, **Visual Studio Build Tools (C++)**, and **WebView2 Runtime**.
+Prerequisites: Node.js 20+, Rust stable (`x86_64-pc-windows-msvc`), Visual Studio C++ Build Tools, and WebView2 Runtime.
 
 ```bash
 npm install
 npm test
-cargo test --manifest-path src-tauri/Cargo.toml
+cargo test --manifest-path src-tauri/Cargo.toml --lib
 npm run tauri build
 ```
 
-## Current Scope & Limitations
-
-- **Read-only by design:** MDView focuses on fast, clean reading — it intentionally omits a Markdown editor, Mermaid diagram rendering, and KaTeX math in `v0.2.0`.
-- **No built-in PDF parser:** Supported inputs are `.md`, `.markdown`, and `.mdown` (PDF is supported as Print/Export output via `Ctrl+P`).
-- **Remote images:** External `https://` images load only while online; local relative images (`./assets/image.png`) work offline.
-- **Older Windows 10 machines:** Installers include the silent WebView2 online bootstrapper, used during setup only if WebView2 is missing.
-
 ---
-
-<div dir="rtl">
 
 ## معرفی کوتاه (فارسی)
 
-**MDView** یک نمایشگر سبک، سریع و کاملاً آفلاین فایل‌های مارک‌داون برای ویندوز ۱۰ و ۱۱ است که دقیقاً برای حل مشکلات همیشگیِ متون **فارسی (RTL)** و **ترکیبی فارسی/انگلیسی (BiDi)** ساخته شده است:
+**ورق (Varaq)** یک اپلیکیشن سبک، سریع و کاملاً آفلاین برای ویندوز ۱۰ و ۱۱ است که سه ابزار ضروری را بدون سنگینی Electron در یک محیط یکپارچه ترکیب می‌کند:
 
-- **حل به‌هم‌ریختگی متون ترکیبی:** ایزوله‌سازی خودکار کلمات انگلیسی، مسیر فایل‌ها، لینک‌ها، میانبرها و کدها در دل جملات فارسی بدون به‌هم‌ریختن علائم نگارشی.
-- **حفظ نیم‌فاصله و اتصال حروف:** بدون `letter-spacing` منفی و بدون شکستن حروف هنگام جستجوی `Ctrl+F` (مجهز به `CSS.highlights` و تطبیق خودکار ارقام فارسی و انگلیسی).
-- **ابزارهای مطالعه کتاب‌ها و فایل‌های طولانی:** حافظه موقعیت اسکرول برای هر فایل، سایدبار Outline قابل تغییر عرض (با نمایش عنوان کامل روی Hover)، کپی کامل هر بخش همراه با **نمایش تعداد کاراکتر**، تفکیک رنگی موارد کپی‌شده (**سبز**) از **آخرین مورد کپی‌شده (کهربایی/نارنجی)** و ناوبری Back/Forward بین لینک‌های داخلی.
-- **سبک و بومی:** ساخته‌شده با Tauri 2 (Rust + WebView2) به‌جای Electron؛ بدون هیچ فونت آنلاین یا تله‌متری، با نصاب ~۲.۶ مگابایتی، پشتیبانی از Mica ویندوز ۱۱ و Fallback رنگ ثابت در ویندوز ۱۰.
-
-</div>
+1. **نمایشگر استاندارد متون فارسی (RTL) و ترکیبی (BiDi):** ایزوله‌سازی خودکار کلمات انگلیسی، مسیر فایل‌ها و کدها در دل جملات فارسی، حفظ کامل نیم‌فاصله و اتصال حروف، جستجوی `Ctrl+F` بدون شکستن حروف، و کپی تک‌تک بخش‌ها از ستون فهرست همراه با تعداد کاراکتر و رنگ‌بندی دوحالته (سبز برای کپی‌های قبلی و نارنجی برای آخرین کپی).
+2. **استودیوی هوشمند نوشتن مارک‌داون (`Read | Split | Edit`):** نوار ابزار گرافیکی به سبک Google Docs، تشخیص خودکار کلمه و نیم‌فاصله، جدول‌ساز بصری، قالب‌های آماده، چک‌باکس‌های قابل کلیک، ذخیره اتمیک و خروجی HTML آفلاین.
+3. **مبدل بومی PDF و EPUB به مارک‌داون (۱۰۰٪ Rust):** تبدیل مستقیم و آفلاین فایل‌ها و پوشه‌ها به `.md` کنار فایل اصلی همراه با نرمال‌سازی حروف فارسی (`ی/ک`)، بدون نیاز به پایتون و با محافظت از فایل‌های `.md` ویرایش‌شده قبلی.
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the MIT License.

@@ -12,8 +12,8 @@ function readAppMeta(): { name: string; version: string } {
   const raw = readFileSync(confPath, 'utf-8');
   const parsed = JSON.parse(raw) as TauriConfSnippet;
   return {
-    name: parsed.productName || 'MDView',
-    version: parsed.version || '0.2.0',
+    name: parsed.productName || 'Varaq',
+    version: parsed.version || '0.3.0',
   };
 }
 

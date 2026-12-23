@@ -180,8 +180,8 @@
                 <RegistryKey Root="HKMU" Key="Software\\{{manufacturer}}\\{{product_name}}">
                     <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
                 </RegistryKey>
-                <!-- Register under Applications\mdview.exe for Windows "Open with" menu -->
-                <RegistryKey Root="HKMU" Key="Software\Classes\Applications\mdview.exe">
+                <!-- Register under Applications\Varaq.exe for Windows "Open with" menu -->
+                <RegistryKey Root="HKMU" Key="Software\Classes\Applications\Varaq.exe">
                     <RegistryValue Name="FriendlyAppName" Type="string" Value="{{product_name}}" />
                     <RegistryKey Key="DefaultIcon">
                         <RegistryValue Type="string" Value="&quot;[!Path]&quot;,0" />

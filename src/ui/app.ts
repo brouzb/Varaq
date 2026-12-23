@@ -1,32 +1,47 @@
-import { APP_NAME, isMarkdownFileName } from '../appConfig';
+import {
+  APP_NAME,
+  isConvertibleFileName,
+  isImageFileName,
+  isMarkdownFileName,
+} from '../appConfig';
 import { getUiStrings, resolveUiLocale, type UiStrings } from '../i18n/strings';
 import type { DirectionMode } from '../markdown/bidi';
 import { renderMarkdown, type HeadingItem } from '../markdown/renderer';
 import {
   assetUrlForPath,
+  cancelConversion,
   clearRecentFiles,
   getStartupContext,
   isTauriRuntime,
+  onConvertDone,
+  onConvertItem,
+  onConvertProgress,
   onFileChanged,
   onWindowDragDrop,
   openDefaultAppsSettings,
   openExternalUrl,
   openMarkdownFile,
+  pickConvertFilesDialog,
+  pickConvertFolderDialog,
   pickMarkdownFileDialog,
   removeRecentFile,
   resolveAndOpenRelative,
+  revealInExplorer,
   setFileDirection,
   setFileScroll,
   setWindowAppearance,
   setWindowTitle,
   showCurrentWindow,
+  startConversion,
   updatePreferences,
   type FileErrorPayload,
   type OpenedDocument,
   type PersistedState,
 } from './bridge';
+import { ConvertPanel } from './convertPanel';
 import { FindController, formatFindStatus } from './find';
 import { ICONS } from './icons';
+import { StudioController, type WorkspaceMode } from './studioController';
 
 function normalizeKey(path: string): string {
   return path.replace(/\//g, '\\').toLowerCase();
@@ -40,7 +55,7 @@ function safeDecodeUri(value: string): string {
   }
 }
 
-export class MdViewApp {
+export class VaraqApp {
   private root: HTMLElement;
   private strings: UiStrings;
   private persisted: PersistedState = {
@@ -50,7 +65,8 @@ export class MdViewApp {
     theme: 'auto',
     zoom: 1.0,
     sidebarOpen: true,
-    sidebarWidth: 304,
+    sidebarWidth: 280,
+    overwriteExisting: true,
   };
   private currentDoc: OpenedDocument | null = null;
   private lastRenderedDocPath: string | null = null;
@@ -62,6 +78,12 @@ export class MdViewApp {
   private navIndex = -1;
   private scrollSaveTimer: number | null = null;
   private directionMode: DirectionMode = 'auto';
+  private workspaceMode: WorkspaceMode = 'read';
+  private convertOpen = false;
+  private homeOpen = false;
+  private conversionActive = false;
+  private autoOpenSingleConvert = false;
+  private pendingAutoOpenTarget: string | null = null;
   private vibrancyMode: 'mica' | 'solid' = 'solid';
   private darkMedia =
     typeof window.matchMedia === 'function'
@@ -75,12 +97,23 @@ export class MdViewApp {
   private toolbarHidden = false;
   private scrollRafPending = false;
 
+  // Modular sub-controllers
+  private studio!: StudioController;
+  private convertPanel!: ConvertPanel;
+
   // Cached shell elements
+  private shellEl!: HTMLElement;
   private toolbarEl!: HTMLElement;
+  private homeBtn!: HTMLButtonElement;
+  private convertToggleBtn!: HTMLButtonElement;
+  private convertBadgeEl!: HTMLSpanElement;
   private navBackBtn!: HTMLButtonElement;
   private navForwardBtn!: HTMLButtonElement;
   private filenameEl!: HTMLElement;
   private docControlsEl!: HTMLElement;
+  private modeReadBtn!: HTMLButtonElement;
+  private modeSplitBtn!: HTMLButtonElement;
+  private modeEditBtn!: HTMLButtonElement;
   private dirAutoBtn!: HTMLButtonElement;
   private dirLtrBtn!: HTMLButtonElement;
   private dirRtlBtn!: HTMLButtonElement;
@@ -91,6 +124,8 @@ export class MdViewApp {
   private workspaceEl!: HTMLElement;
   private sidebarEl!: HTMLElement;
   private sidebarResizerEl!: HTMLElement;
+  private splitResizerEl!: HTMLElement;
+  private outlineResetBtn!: HTMLButtonElement;
   private outlineListEl!: HTMLUListElement;
   private outlineEmptyEl!: HTMLElement;
   private scrollerEl!: HTMLElement;
@@ -119,7 +154,7 @@ export class MdViewApp {
         this.vibrancyMode = ctx.vibrancyMode;
         initialFile = ctx.initialFile;
       } catch {
-        // Fallback safely to browser defaults if startup IPC fails
+        // Fallback safely to browser defaults
       }
     }
 
@@ -128,18 +163,35 @@ export class MdViewApp {
     document.documentElement.dataset.vibrancy = this.vibrancyMode;
 
     this.buildDom();
-    this.applySidebarWidth(this.persisted.sidebarWidth ?? 304, false);
+    this.applySidebarWidth(this.persisted.sidebarWidth ?? 280, false);
     this.applyZoom(this.persisted.zoom, false);
     await this.applyTheme(this.persisted.theme, false);
     this.bindEvents();
 
     if (initialFile) {
-      await this.loadFileFromPath(initialFile);
+      if (isConvertibleFileName(initialFile)) {
+        this.openConvertView([initialFile], { forceOverwrite: true, autoOpenSingle: true });
+      } else {
+        await this.loadFileFromPath(initialFile);
+      }
     } else {
       this.renderEmptyState();
     }
 
     await showCurrentWindow();
+  }
+
+  private syncShellViewState(): void {
+    if (this.convertOpen) {
+      this.shellEl.dataset.view = 'convert';
+    } else if (this.homeOpen || !this.currentDoc) {
+      this.shellEl.dataset.view = 'empty';
+    } else if (this.workspaceMode === 'read') {
+      this.shellEl.dataset.view = 'read';
+    } else {
+      this.shellEl.dataset.view = 'studio';
+    }
+    this.homeBtn.dataset.active = String(this.shellEl.dataset.view === 'empty');
   }
 
   private buildDom(): void {
@@ -148,6 +200,7 @@ export class MdViewApp {
 
     const shell = document.createElement('div');
     shell.className = 'app-shell';
+    shell.dataset.view = 'empty';
 
     const hoverZone = document.createElement('div');
     hoverZone.className = 'toolbar-hover-zone';
@@ -161,12 +214,50 @@ export class MdViewApp {
     const startGroup = document.createElement('div');
     startGroup.className = 'toolbar-start';
 
+    this.homeBtn = document.createElement('button');
+    this.homeBtn.type = 'button';
+    this.homeBtn.className = 'pill-btn';
+    this.homeBtn.dataset.action = 'home';
+    this.homeBtn.dataset.active = 'true';
+    this.homeBtn.title = s.homeTooltip;
+    this.homeBtn.setAttribute('aria-label', s.homeBtn);
+    this.homeBtn.innerHTML = ICONS.home + '<span class="toolbar-btn-label">' + s.homeBtn + '</span>';
+    this.homeBtn.addEventListener('click', () => this.goHome());
+
     const openBtn = document.createElement('button');
     openBtn.type = 'button';
-    openBtn.className = 'pill-btn';
-    openBtn.setAttribute('aria-label', `${s.openFile} (${s.openFileShortcut})`);
-    openBtn.innerHTML = `${ICONS.folderOpen}<span>${s.openFile}</span>`;
+    openBtn.className = 'pill-btn toolbar-doc-action';
+    openBtn.title = s.openFile + ' (' + s.openFileShortcut + ')';
+    openBtn.setAttribute('aria-label', s.openFile + ' (' + s.openFileShortcut + ')');
+    openBtn.innerHTML = ICONS.folderOpen + '<span class="toolbar-btn-label">' + s.openFile + '</span>';
     openBtn.addEventListener('click', () => void this.handleOpenDialog());
+
+    const newBtn = document.createElement('button');
+    newBtn.type = 'button';
+    newBtn.className = 'pill-btn toolbar-doc-action';
+    newBtn.title = s.newNoteBtn + ' (Ctrl+N)';
+    newBtn.setAttribute('aria-label', s.newNoteBtn);
+    newBtn.innerHTML = ICONS.newDoc + '<span class="toolbar-btn-label">' + s.newNoteBtn + '</span>';
+    newBtn.addEventListener('click', () => this.startNewDocument());
+
+    this.convertToggleBtn = document.createElement('button');
+    this.convertToggleBtn.type = 'button';
+    this.convertToggleBtn.className = 'pill-btn toolbar-doc-action';
+    this.convertToggleBtn.dataset.active = 'false';
+    this.convertToggleBtn.title = s.convertBtn;
+    this.convertToggleBtn.setAttribute('aria-label', s.convertBtn);
+    this.convertToggleBtn.innerHTML = ICONS.convert + '<span class="toolbar-btn-label">' + s.convertBtn + '</span>';
+    this.convertBadgeEl = document.createElement('span');
+    this.convertBadgeEl.className = 'convert-live-badge';
+    this.convertBadgeEl.hidden = true;
+    this.convertToggleBtn.appendChild(this.convertBadgeEl);
+    this.convertToggleBtn.addEventListener('click', () => {
+      if (this.convertOpen) {
+        this.closeConvertView();
+      } else {
+        this.openConvertView();
+      }
+    });
 
     const navBackBtn = document.createElement('button');
     navBackBtn.type = 'button';
@@ -192,7 +283,7 @@ export class MdViewApp {
     filenameEl.className = 'toolbar-filename';
     filenameEl.textContent = APP_NAME;
 
-    startGroup.append(openBtn, navBackBtn, navForwardBtn, filenameEl);
+    startGroup.append(this.homeBtn, openBtn, newBtn, this.convertToggleBtn, navBackBtn, navForwardBtn, filenameEl);
 
     const endGroup = document.createElement('div');
     endGroup.className = 'toolbar-end';
@@ -201,6 +292,28 @@ export class MdViewApp {
     const docControls = document.createElement('div');
     docControls.className = 'toolbar-end';
     docControls.hidden = true;
+
+    // Mode segmented control: Read | Split | Edit
+    const modeSeg = document.createElement('div');
+    modeSeg.className = 'segmented';
+    modeSeg.setAttribute('role', 'group');
+    modeSeg.setAttribute('aria-label', s.modeGroupLabel);
+
+    const mkModeBtn = (label: string, mode: WorkspaceMode): HTMLButtonElement => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'segmented-btn';
+      btn.dataset.modeBtn = mode;
+      btn.textContent = label;
+      btn.setAttribute('aria-pressed', String(mode === 'read'));
+      btn.addEventListener('click', () => this.setWorkspaceMode(mode));
+      return btn;
+    };
+
+    this.modeReadBtn = mkModeBtn(s.modeRead, 'read');
+    this.modeSplitBtn = mkModeBtn(s.modeSplit, 'split');
+    this.modeEditBtn = mkModeBtn(s.modeEdit, 'edit');
+    modeSeg.append(this.modeReadBtn, this.modeSplitBtn, this.modeEditBtn);
 
     // Direction segmented control
     const dirSeg = document.createElement('div');
@@ -266,9 +379,18 @@ export class MdViewApp {
 
     zoomGroup.append(zoomOutBtn, this.zoomValueBtn, zoomInBtn);
 
-    docControls.append(dirSeg, this.outlineToggleBtn, findBtn, zoomGroup);
+    const saveCopyBtn = document.createElement('button');
+    saveCopyBtn.type = 'button';
+    saveCopyBtn.className = 'pill-btn';
+    saveCopyBtn.dataset.action = 'save-copy';
+    saveCopyBtn.title = s.saveCopyTooltip;
+    saveCopyBtn.setAttribute('aria-label', s.saveCopyBtn);
+    saveCopyBtn.innerHTML = ICONS.save + '<span class="toolbar-btn-label">' + s.saveCopyBtn + '</span>';
+    saveCopyBtn.addEventListener('click', () => void this.studio.save(true));
 
-    // Theme toggle (always visible)
+    docControls.append(modeSeg, dirSeg, saveCopyBtn, this.outlineToggleBtn, findBtn, zoomGroup);
+
+    // Theme toggle
     this.themeBtn = document.createElement('button');
     this.themeBtn.type = 'button';
     this.themeBtn.className = 'icon-btn';
@@ -278,10 +400,65 @@ export class MdViewApp {
     endGroup.append(docControls, this.themeBtn);
     toolbar.append(startGroup, endGroup);
 
-    // Workspace (Outline always anchored on the physical left + Reader Scroller)
+    // Studio Controller
+    this.studio = new StudioController(s, {
+      getCurrentDoc: () => this.currentDoc,
+      getDirectionMode: () => this.directionMode,
+      onContentEdited: (nextContent) => {
+        if (!this.currentDoc) return;
+        this.currentDoc = { ...this.currentDoc, content: nextContent };
+        const prevScroll = this.scrollerEl.scrollTop;
+        this.renderDocument(true, false, true);
+        this.scrollerEl.scrollTop = prevScroll;
+      },
+      onDocumentSaved: (savedDoc) => {
+        this.currentDoc = savedDoc;
+        this.recordRecentInMemory(savedDoc);
+        this.updateTitleAndHeader();
+      },
+      onTemplateApplied: (content) => {
+        this.openScratchDocument(content);
+      },
+      onDirtyChanged: () => {
+        this.updateTitleAndHeader();
+      },
+      onToast: (msg, tone) => this.showToast(msg, tone),
+    });
+
+    // Convert Panel
+    this.convertPanel = new ConvertPanel(s, this.persisted.overwriteExisting ?? true, {
+      onPickFiles: async () => {
+        if (!isTauriRuntime()) return;
+        const picked = await pickConvertFilesDialog();
+        if (picked.length > 0) this.runBatchConvert(picked);
+      },
+      onPickFolder: async () => {
+        if (!isTauriRuntime()) return;
+        const folder = await pickConvertFolderDialog();
+        if (folder) this.runBatchConvert([folder]);
+      },
+      onCancel: () => {
+        if (isTauriRuntime()) void cancelConversion();
+      },
+      onToggleOverwrite: (overwrite) => {
+        this.persisted.overwriteExisting = overwrite;
+        if (isTauriRuntime()) void updatePreferences({ overwriteExisting: overwrite });
+      },
+      onOpenConverted: (mdPath) => {
+        this.closeConvertView();
+        void this.loadFileFromPath(mdPath);
+      },
+      onRevealPath: (p) => {
+        if (isTauriRuntime()) void revealInExplorer(p);
+      },
+      onClose: () => this.closeConvertView(),
+    });
+
+    // Workspace (Left Outline + Studio Editor + Split Resizer + Live Preview)
     const workspace = document.createElement('main');
     workspace.className = 'reader-workspace';
     workspace.dir = 'ltr';
+    workspace.dataset.mode = 'read';
     workspace.hidden = true;
 
     const sidebar = document.createElement('aside');
@@ -292,7 +469,18 @@ export class MdViewApp {
     const outlineHeader = document.createElement('div');
     outlineHeader.className = 'outline-header';
     outlineHeader.dir = s.chromeDir;
-    outlineHeader.textContent = s.outline;
+
+    const outlineTitle = document.createElement('span');
+    outlineTitle.textContent = s.outline;
+
+    this.outlineResetBtn = document.createElement('button');
+    this.outlineResetBtn.type = 'button';
+    this.outlineResetBtn.className = 'outline-reset-btn';
+    this.outlineResetBtn.textContent = s.clearRecent;
+    this.outlineResetBtn.hidden = true;
+    this.outlineResetBtn.addEventListener('click', () => this.resetOutlineCopyState());
+
+    outlineHeader.append(outlineTitle, this.outlineResetBtn);
 
     const outlineEmpty = document.createElement('div');
     outlineEmpty.className = 'outline-empty';
@@ -303,6 +491,12 @@ export class MdViewApp {
     outlineList.className = 'outline-list';
 
     sidebar.append(outlineHeader, outlineEmpty, outlineList);
+
+    const splitResizer = document.createElement('div');
+    splitResizer.className = 'split-resizer';
+    splitResizer.setAttribute('role', 'separator');
+    splitResizer.setAttribute('aria-orientation', 'vertical');
+    splitResizer.hidden = true;
 
     const scroller = document.createElement('div');
     scroller.className = 'doc-scroller';
@@ -319,7 +513,13 @@ export class MdViewApp {
     sidebarResizer.setAttribute('aria-label', s.resizeSidebar);
     sidebarResizer.title = s.resizeSidebar;
 
-    workspace.append(sidebar, sidebarResizer, scroller);
+    workspace.append(
+      sidebar,
+      sidebarResizer,
+      this.studio.editorPane,
+      splitResizer,
+      scroller,
+    );
 
     // Empty State
     const emptyState = document.createElement('main');
@@ -367,12 +567,15 @@ export class MdViewApp {
     const dropOverlay = document.createElement('div');
     dropOverlay.className = 'drop-overlay';
     dropOverlay.dataset.active = 'false';
-    dropOverlay.innerHTML = `
-      <div class="drop-overlay-card">
-        <p class="drop-overlay-title">${s.dropOverlayTitle}</p>
-        <p class="drop-overlay-sub">${s.dropOverlaySubtitle}</p>
-      </div>
-    `;
+    dropOverlay.innerHTML =
+      '<div class="drop-overlay-card">' +
+      '<p class="drop-overlay-title">' +
+      s.dropOverlayTitle +
+      '</p>' +
+      '<p class="drop-overlay-sub">' +
+      s.dropOverlaySubtitle +
+      '</p>' +
+      '</div>';
 
     // Toast
     const toast = document.createElement('div');
@@ -380,9 +583,20 @@ export class MdViewApp {
     toast.setAttribute('role', 'status');
     toast.setAttribute('aria-live', 'polite');
 
-    shell.append(hoverZone, toolbar, emptyState, workspace, findBar, dropOverlay, toast);
+    shell.append(
+      hoverZone,
+      toolbar,
+      this.studio.toolbar.el,
+      emptyState,
+      this.convertPanel.el,
+      workspace,
+      findBar,
+      dropOverlay,
+      toast,
+    );
     this.root.appendChild(shell);
 
+    this.shellEl = shell;
     this.toolbarEl = toolbar;
     this.navBackBtn = navBackBtn;
     this.navForwardBtn = navForwardBtn;
@@ -391,6 +605,7 @@ export class MdViewApp {
     this.workspaceEl = workspace;
     this.sidebarEl = sidebar;
     this.sidebarResizerEl = sidebarResizer;
+    this.splitResizerEl = splitResizer;
     this.outlineListEl = outlineList;
     this.outlineEmptyEl = outlineEmpty;
     this.scrollerEl = scroller;
@@ -404,22 +619,39 @@ export class MdViewApp {
   }
 
   private bindEvents(): void {
-    // System theme watcher for Auto mode
     this.darkMedia?.addEventListener('change', () => {
       if (this.persisted.theme === 'auto') {
         void this.applyTheme('auto', false);
       }
     });
 
-    // Global keyboard shortcuts
     window.addEventListener('keydown', (e) => {
       const ctrl = e.ctrlKey || e.metaKey;
-      if (ctrl && e.key.toLowerCase() === 'o') {
+      const key = e.key.toLowerCase();
+
+      if (ctrl && key === 'o') {
         e.preventDefault();
         void this.handleOpenDialog();
         return;
       }
-      if (ctrl && e.key.toLowerCase() === 'f' && this.currentDoc) {
+      if (ctrl && key === 'n') {
+        e.preventDefault();
+        this.startNewDocument();
+        return;
+      }
+      if (ctrl && key === 's' && this.currentDoc && !this.convertOpen && !this.homeOpen) {
+        e.preventDefault();
+        void this.studio.save(e.shiftKey || this.workspaceMode === 'read');
+        return;
+      }
+      if (ctrl && key === 'e' && this.currentDoc && !this.convertOpen) {
+        e.preventDefault();
+        const order: WorkspaceMode[] = ['read', 'split', 'edit'];
+        const next = order[(order.indexOf(this.workspaceMode) + 1) % order.length];
+        this.setWorkspaceMode(next);
+        return;
+      }
+      if (ctrl && key === 'f' && this.currentDoc && !this.convertOpen) {
         e.preventDefault();
         this.openFindBar();
         return;
@@ -449,7 +681,7 @@ export class MdViewApp {
         void this.toggleSidebar();
         return;
       }
-      if (ctrl && e.key.toLowerCase() === 'p' && this.currentDoc) {
+      if (ctrl && key === 'p' && this.currentDoc && !this.convertOpen) {
         e.preventDefault();
         window.print();
         return;
@@ -465,8 +697,12 @@ export class MdViewApp {
       }
     });
 
-    window.addEventListener('beforeunload', () => {
+    window.addEventListener('beforeunload', (e) => {
       this.flushScrollSave();
+      if (this.studio.isDirty()) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
     });
 
     // Resizable Outline sidebar drag handle
@@ -480,21 +716,55 @@ export class MdViewApp {
       document.body.style.userSelect = 'none';
       document.body.style.cursor = 'col-resize';
     });
+
+    // Resizable Split editor/preview divider
+    let resizingSplit = false;
+    this.splitResizerEl.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || this.workspaceMode !== 'split') return;
+      e.preventDefault();
+      resizingSplit = true;
+      this.splitResizerEl.dataset.active = 'true';
+      document.body.style.userSelect = 'none';
+      document.body.style.cursor = 'col-resize';
+    });
+    this.splitResizerEl.addEventListener('dblclick', () => {
+      this.studio.editorPane.style.setProperty('--editor-basis', '50%');
+    });
+
     window.addEventListener('mousemove', (e) => {
-      if (!resizingSidebar) return;
-      this.applySidebarWidth(e.clientX, false);
+      if (resizingSidebar) {
+        this.applySidebarWidth(e.clientX, false);
+        return;
+      }
+      if (resizingSplit) {
+        const wsRect = this.workspaceEl.getBoundingClientRect();
+        const sideW = this.persisted.sidebarOpen ? this.sidebarEl.getBoundingClientRect().width : 0;
+        const avail = Math.max(300, wsRect.width - sideW);
+        const rel = e.clientX - wsRect.left - sideW;
+        const pct = Math.max(25, Math.min(75, Math.round((rel / avail) * 100)));
+        this.studio.editorPane.style.setProperty('--editor-basis', String(pct) + '%');
+      }
     });
+
     window.addEventListener('mouseup', () => {
-      if (!resizingSidebar) return;
-      resizingSidebar = false;
-      delete this.sidebarEl.dataset.resizing;
-      delete this.sidebarResizerEl.dataset.active;
-      document.body.style.userSelect = '';
-      document.body.style.cursor = '';
-      this.applySidebarWidth(this.persisted.sidebarWidth ?? 304, true);
+      if (resizingSidebar) {
+        resizingSidebar = false;
+        delete this.sidebarEl.dataset.resizing;
+        delete this.sidebarResizerEl.dataset.active;
+        document.body.style.userSelect = '';
+        document.body.style.cursor = '';
+        this.applySidebarWidth(this.persisted.sidebarWidth ?? 280, true);
+      }
+      if (resizingSplit) {
+        resizingSplit = false;
+        delete this.splitResizerEl.dataset.active;
+        document.body.style.userSelect = '';
+        document.body.style.cursor = '';
+      }
     });
+
     this.sidebarResizerEl.addEventListener('dblclick', () => {
-      this.applySidebarWidth(304, true);
+      this.applySidebarWidth(280, true);
     });
 
     // Find input handling
@@ -512,11 +782,12 @@ export class MdViewApp {
       }
     });
 
-    // Auto-hide toolbar while reading down; reveal on scroll up or top pointer hover
+    // Auto-hide toolbar while reading down in Read mode
     this.scrollerEl.addEventListener('scroll', () => {
       const top = this.scrollerEl.scrollTop;
       const delta = top - this.lastScrollTop;
       if (
+        this.workspaceMode === 'read' &&
         delta > 12 &&
         top > 72 &&
         this.findBarEl.hidden &&
@@ -548,7 +819,17 @@ export class MdViewApp {
       this.setToolbarHidden(false);
     });
 
-    // Delegated clicks inside rendered markdown (links & copy-code button)
+    // Interactive checkboxes in Split/Edit preview
+    this.articleEl.addEventListener('change', (e) => {
+      const input = e.target as HTMLInputElement | null;
+      if (!input || input.type !== 'checkbox' || input.dataset.interactive !== 'true') return;
+      const idx = Number.parseInt(input.dataset.checkboxIndex || '-1', 10);
+      if (idx >= 0) {
+        this.studio.togglePreviewCheckbox(idx, input.checked);
+      }
+    });
+
+    // Delegated clicks inside rendered markdown
     this.articleEl.addEventListener('click', (e) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
@@ -570,9 +851,15 @@ export class MdViewApp {
         return;
       }
 
-      if (kind === 'anchor' || anchor.classList.contains('heading-anchor') || anchor.classList.contains('footnote-backref') || anchor.closest('.footnote-ref')) {
+      if (
+        kind === 'anchor' ||
+        anchor.classList.contains('heading-anchor') ||
+        anchor.classList.contains('footnote-backref') ||
+        anchor.closest('.footnote-ref')
+      ) {
         const href = anchor.getAttribute('href') || '';
-        const hashId = anchor.getAttribute('data-anchor-id') || (href.startsWith('#') ? href.slice(1) : '');
+        const hashId =
+          anchor.getAttribute('data-anchor-id') || (href.startsWith('#') ? href.slice(1) : '');
         if (hashId) {
           e.preventDefault();
           this.scrollToElementId(safeDecodeUri(hashId));
@@ -584,7 +871,7 @@ export class MdViewApp {
         e.preventDefault();
         const rel = anchor.getAttribute('data-md-target');
         const hash = anchor.getAttribute('data-md-hash') || '';
-        if (rel && this.currentDoc) {
+        if (rel && this.currentDoc && this.currentDoc.path) {
           void this.openRelativeMarkdown(rel, hash);
         }
         return;
@@ -594,12 +881,13 @@ export class MdViewApp {
         e.preventDefault();
         const url = anchor.getAttribute('href');
         if (url && isTauriRuntime()) {
-          void openExternalUrl(url).catch(() => this.showToast(this.strings.readFileError, 'error'));
+          void openExternalUrl(url).catch(() =>
+            this.showToast(this.strings.readFileError, 'error'),
+          );
         }
       }
     });
 
-    // Graceful offline/broken image placeholder
     this.articleEl.addEventListener(
       'error',
       (e) => {
@@ -610,7 +898,6 @@ export class MdViewApp {
       true,
     );
 
-    // Prevent browser default drop navigation
     window.addEventListener('dragover', (e) => e.preventDefault());
     window.addEventListener('drop', (e) => e.preventDefault());
 
@@ -622,21 +909,14 @@ export class MdViewApp {
           this.dropOverlayEl.dataset.active = 'false';
         } else if (payload.type === 'drop') {
           this.dropOverlayEl.dataset.active = 'false';
-          const firstPath = payload.paths[0];
-          if (firstPath) {
-            if (!isMarkdownFileName(firstPath)) {
-              this.showToast(this.strings.unsupportedFileError, 'error');
-              return;
-            }
-            void this.loadFileFromPath(firstPath);
-          }
+          this.handleDroppedPaths(payload.paths);
         }
       });
 
       void onFileChanged((doc) => {
-        if (!this.currentDoc || normalizeKey(doc.path) !== normalizeKey(this.currentDoc.path)) {
-          return;
-        }
+        if (!this.currentDoc || !this.currentDoc.path) return;
+        if (normalizeKey(doc.path) !== normalizeKey(this.currentDoc.path)) return;
+        if (this.studio.isDirty()) return;
         const prevScroll = this.scrollerEl.scrollTop;
         this.currentDoc = doc;
         this.renderDocument(true);
@@ -645,15 +925,280 @@ export class MdViewApp {
           this.runFind();
         }
       });
+
+      void onConvertProgress((evt) => {
+        this.conversionActive = true;
+        this.convertPanel.onProgress(evt);
+        this.setConvertLiveBadge(evt.current, evt.total);
+      });
+      void onConvertItem((evt) => {
+        this.convertPanel.onItem(evt);
+        if (this.autoOpenSingleConvert && evt.canEdit && evt.target) {
+          this.pendingAutoOpenTarget = evt.target;
+        }
+      });
+      void onConvertDone((evt) => {
+        this.conversionActive = false;
+        this.setConvertLiveBadge(0, 0);
+        const autoTarget = this.autoOpenSingleConvert ? this.pendingAutoOpenTarget : null;
+        this.autoOpenSingleConvert = false;
+        this.pendingAutoOpenTarget = null;
+        this.convertPanel.onDone(evt);
+        const msg = evt.cancelled
+          ? this.strings.convertCancelledNotice
+          : this.strings.convertDoneNotice(evt.ok, evt.exists, evt.skip, evt.err);
+        this.showToast(msg, evt.err > 0 ? 'error' : 'info');
+        const totalRun = evt.total ?? (evt.ok + evt.exists + evt.skip + evt.err);
+        if (autoTarget && !evt.cancelled && totalRun === 1 && evt.ok + evt.exists === 1) {
+          this.closeConvertView();
+          void this.loadFileFromPath(autoTarget);
+        }
+      });
     }
+  }
+
+  private handleDroppedPaths(paths: string[]): void {
+    if (!paths || paths.length === 0) return;
+
+    // Single Markdown file opens directly even if a conversion batch runs in background
+    if (paths.length === 1 && isMarkdownFileName(paths[0])) {
+      this.closeConvertView();
+      void this.loadFileFromPath(paths[0]);
+      return;
+    }
+
+    // Single image dropped in Split/Edit inserts Markdown image syntax
+    if (
+      paths.length === 1 &&
+      isImageFileName(paths[0]) &&
+      this.currentDoc &&
+      this.workspaceMode !== 'read' &&
+      !this.convertOpen
+    ) {
+      void this.studio.insertImageFromPath(paths[0]);
+      return;
+    }
+
+    // Filter convertible PDFs/EPUBs and folders (strip .md files from mixed drops cleanly)
+    const convertibleTargets = paths.filter((p) => !isMarkdownFileName(p));
+    const isSingleConvertibleFile =
+      convertibleTargets.length === 1 &&
+      paths.length === 1 &&
+      isConvertibleFileName(convertibleTargets[0]);
+    const hasConvertibleOrDir =
+      isSingleConvertibleFile ||
+      convertibleTargets.some(
+        (p) => isConvertibleFileName(p) || !/\.[a-z0-9]{1,6}$/i.test(p),
+      );
+    if (hasConvertibleOrDir) {
+      // Auto-open ONLY when idle AND exactly 1 PDF/EPUB file was dropped
+      const shouldAutoOpen = isSingleConvertibleFile && !this.conversionActive;
+      this.openConvertView(convertibleTargets, {
+        forceOverwrite: true,
+        autoOpenSingle: shouldAutoOpen,
+      });
+      return;
+    }
+
+    this.showToast(this.strings.unsupportedFileError, 'error');
+  }
+
+  private confirmDiscardIfDirty(): boolean {
+    if (!this.studio.isDirty()) return true;
+    return window.confirm(this.strings.unsavedPrompt);
   }
 
   private async handleOpenDialog(): Promise<void> {
     if (!isTauriRuntime()) return;
     const selected = await pickMarkdownFileDialog();
-    if (selected) {
-      await this.loadFileFromPath(selected);
+    if (!selected) return;
+    if (isConvertibleFileName(selected)) {
+      this.openConvertView([selected], { forceOverwrite: true, autoOpenSingle: true });
+      return;
     }
+    this.closeConvertView();
+    await this.loadFileFromPath(selected);
+  }
+
+  private startNewDocument(): void {
+    if (!this.confirmDiscardIfDirty()) return;
+    this.closeConvertView();
+    this.studio.openTemplatesModal();
+  }
+
+  private openScratchDocument(content: string): void {
+    this.closeConvertView();
+    this.studio.setDirty(false);
+    this.currentDoc = {
+      path: '',
+      fileName: this.strings.untitledName,
+      dirPath: '',
+      content,
+    };
+    this.directionMode = 'auto';
+    this.setWorkspaceMode('split');
+    this.renderDocument(false, true);
+  }
+
+  public goHome(): void {
+    this.flushScrollSave();
+    this.convertOpen = false;
+    this.homeOpen = true;
+    this.renderEmptyState(true);
+  }
+
+  public resumeCurrentDocument(): void {
+    if (!this.currentDoc) return;
+    this.homeOpen = false;
+    this.convertOpen = false;
+    this.convertToggleBtn.dataset.active = 'false';
+    this.convertPanel.el.hidden = true;
+    this.emptyStateEl.hidden = true;
+    this.workspaceEl.hidden = false;
+    this.docControlsEl.hidden = false;
+    this.splitResizerEl.hidden = this.workspaceMode !== 'split';
+    this.studio.setVisible(this.workspaceMode);
+    this.updateTitleAndHeader();
+    this.syncShellViewState();
+  }
+
+  public openConvertView(
+    initialPaths?: string[],
+    opts?: { forceOverwrite?: boolean; autoOpenSingle?: boolean },
+  ): void {
+    this.convertOpen = true;
+    this.homeOpen = false;
+    this.convertToggleBtn.dataset.active = 'true';
+    this.convertPanel.el.hidden = false;
+    this.emptyStateEl.hidden = true;
+    this.workspaceEl.hidden = true;
+    this.studio.toolbar.el.hidden = true;
+    this.docControlsEl.hidden = true;
+    this.setToolbarHidden(false);
+    this.closeFindBar();
+    this.syncShellViewState();
+
+    if (initialPaths && initialPaths.length > 0) {
+      this.runBatchConvert(initialPaths, opts);
+    }
+  }
+
+  public closeConvertView(): void {
+    if (!this.convertOpen) return;
+    this.convertOpen = false;
+    this.convertToggleBtn.dataset.active = 'false';
+    this.convertPanel.el.hidden = true;
+    if (this.currentDoc && !this.homeOpen) {
+      this.resumeCurrentDocument();
+    } else {
+      this.renderEmptyState(Boolean(this.currentDoc));
+    }
+  }
+
+  private setConvertLiveBadge(current: number, total: number): void {
+    if (!this.convertBadgeEl) return;
+    if (total > 0 && current <= total) {
+      this.convertBadgeEl.textContent = String(current) + '/' + String(total);
+      this.convertBadgeEl.hidden = false;
+    } else {
+      this.convertBadgeEl.textContent = '';
+      this.convertBadgeEl.hidden = true;
+    }
+  }
+
+  private runBatchConvert(
+    paths: string[],
+    opts?: { forceOverwrite?: boolean; autoOpenSingle?: boolean },
+  ): void {
+    if (!isTauriRuntime() || paths.length === 0) return;
+    const alreadyBusy = this.conversionActive;
+    if (alreadyBusy) {
+      // Appending to an active job turns it into a multi-file batch -> never auto-open
+      this.autoOpenSingleConvert = false;
+      this.pendingAutoOpenTarget = null;
+    } else {
+      this.autoOpenSingleConvert = Boolean(opts?.autoOpenSingle);
+      this.pendingAutoOpenTarget = null;
+    }
+    if (opts?.forceOverwrite) {
+      this.convertPanel.setOverwrite(true);
+    }
+    const overwrite = opts?.forceOverwrite ? true : this.convertPanel.getOverwrite();
+    if (!alreadyBusy) {
+      this.convertPanel.setBusy(true);
+    }
+    void startConversion(paths, overwrite)
+      .then((res) => {
+        if (res.wasAlreadyRunning) {
+          this.conversionActive = true;
+          this.autoOpenSingleConvert = false;
+          this.pendingAutoOpenTarget = null;
+          if (res.added > 0) {
+            this.showToast(this.strings.convertQueuedAdded(res.added, res.totalInRun), 'info');
+          } else if (res.duplicates > 0) {
+            this.showToast(this.strings.convertAlreadyQueued, 'info');
+          } else {
+            this.showToast(this.strings.convertNoFilesFound, 'error');
+          }
+          return;
+        }
+        if (res.added === 0) {
+          this.conversionActive = false;
+          this.autoOpenSingleConvert = false;
+          this.convertPanel.setBusy(false);
+          this.setConvertLiveBadge(0, 0);
+          this.showToast(this.strings.convertNoFilesFound, 'error');
+          return;
+        }
+        this.conversionActive = true;
+        if (res.totalInRun > 1 || res.ignored > 0) {
+          this.autoOpenSingleConvert = false;
+        }
+      })
+      .catch((err) => {
+        if (!this.conversionActive) {
+          this.autoOpenSingleConvert = false;
+          this.pendingAutoOpenTarget = null;
+          this.convertPanel.setBusy(false);
+          this.setConvertLiveBadge(0, 0);
+        }
+        this.showToast(String(err), 'error');
+      });
+  }
+
+  public setWorkspaceMode(mode: WorkspaceMode): void {
+    this.workspaceMode = mode;
+    this.workspaceEl.dataset.mode = mode;
+    this.modeReadBtn.setAttribute('aria-pressed', String(mode === 'read'));
+    this.modeSplitBtn.setAttribute('aria-pressed', String(mode === 'split'));
+    this.modeEditBtn.setAttribute('aria-pressed', String(mode === 'edit'));
+    this.splitResizerEl.hidden = mode !== 'split';
+    this.studio.setVisible(mode);
+    this.syncShellViewState();
+
+    if (mode !== 'read') {
+      this.setToolbarHidden(false);
+      if (this.currentDoc) {
+        this.studio.setContent(
+          this.currentDoc.content,
+          this.directionMode === 'auto' ? 'auto' : this.directionMode,
+        );
+      }
+      this.studio.textarea.focus();
+    }
+    this.syncInteractiveCheckboxes();
+  }
+
+  private syncInteractiveCheckboxes(): void {
+    const interactive = this.workspaceMode !== 'read';
+    const boxes = Array.from(
+      this.articleEl.querySelectorAll<HTMLInputElement>('.task-list-item-checkbox'),
+    );
+    boxes.forEach((cb, index) => {
+      cb.disabled = !interactive;
+      cb.dataset.interactive = String(interactive);
+      cb.dataset.checkboxIndex = String(index);
+    });
   }
 
   private async loadFileFromPath(path: string, recordHistory = true): Promise<void> {
@@ -662,11 +1207,13 @@ export class MdViewApp {
       if (!this.currentDoc) this.renderEmptyState();
       return;
     }
+    if (!this.confirmDiscardIfDirty()) return;
 
     this.flushScrollSave();
 
     try {
       const doc = await openMarkdownFile(path);
+      this.studio.setDirty(false);
       this.recordRecentInMemory(doc);
       if (recordHistory) {
         this.recordNavHistory(doc.path);
@@ -686,6 +1233,7 @@ export class MdViewApp {
   }
 
   private recordRecentInMemory(doc: OpenedDocument): void {
+    if (!doc.path) return;
     this.persisted.recentFiles = [
       { path: doc.path, name: doc.fileName },
       ...this.persisted.recentFiles.filter(
@@ -695,6 +1243,7 @@ export class MdViewApp {
   }
 
   private recordNavHistory(path: string): void {
+    if (!path) return;
     if (
       this.navIndex >= 0 &&
       normalizeKey(this.navHistory[this.navIndex]) === normalizeKey(path)
@@ -719,16 +1268,19 @@ export class MdViewApp {
   private async navigateHistory(delta: -1 | 1): Promise<void> {
     const nextIdx = this.navIndex + delta;
     if (nextIdx < 0 || nextIdx >= this.navHistory.length) return;
+    if (!this.confirmDiscardIfDirty()) return;
     this.navIndex = nextIdx;
     this.syncNavButtons();
     await this.loadFileFromPath(this.navHistory[nextIdx], false);
   }
 
   private async openRelativeMarkdown(relativePath: string, hash: string): Promise<void> {
-    if (!this.currentDoc) return;
+    if (!this.currentDoc || !this.currentDoc.path) return;
+    if (!this.confirmDiscardIfDirty()) return;
     this.flushScrollSave();
     try {
       const doc = await resolveAndOpenRelative(this.currentDoc.path, relativePath);
+      this.studio.setDirty(false);
       this.recordRecentInMemory(doc);
       this.recordNavHistory(doc.path);
       this.renderOpenedDocument(doc, { skipScrollRestore: Boolean(hash) });
@@ -740,20 +1292,39 @@ export class MdViewApp {
     }
   }
 
-  private renderEmptyState(): void {
+  private renderEmptyState(keepDoc = false): void {
     const s = this.strings;
-    this.currentDoc = null;
+    if (!keepDoc) this.currentDoc = null;
+    this.homeOpen = true;
+    this.convertOpen = false;
+    this.convertToggleBtn.dataset.active = 'false';
+    this.convertPanel.el.hidden = true;
     this.workspaceEl.hidden = true;
+    this.studio.toolbar.el.hidden = true;
     this.emptyStateEl.hidden = false;
     this.docControlsEl.hidden = true;
     this.filenameEl.textContent = APP_NAME;
     this.setToolbarHidden(false);
     this.closeFindBar();
+    this.syncShellViewState();
     void setWindowTitle(APP_NAME);
 
     this.emptyStateEl.innerHTML = '';
     const card = document.createElement('div');
     card.className = 'empty-card';
+
+    if (this.currentDoc) {
+      const resumeBar = document.createElement('div');
+      resumeBar.className = 'home-resume-bar';
+      const resumeBtn = document.createElement('button');
+      resumeBtn.type = 'button';
+      resumeBtn.className = 'home-resume-btn';
+      resumeBtn.dataset.action = 'resume-doc';
+      resumeBtn.textContent = s.resumeDocPrefix + this.currentDoc.fileName;
+      resumeBtn.addEventListener('click', () => this.resumeCurrentDocument());
+      resumeBar.appendChild(resumeBtn);
+      card.appendChild(resumeBar);
+    }
 
     const dropZone = document.createElement('div');
     dropZone.className = 'empty-drop-zone';
@@ -775,13 +1346,30 @@ export class MdViewApp {
     hint.className = 'empty-hint';
     hint.textContent = s.emptyHint;
 
+    const actionsRow = document.createElement('div');
+    actionsRow.className = 'empty-actions-row';
+
     const openBtn = document.createElement('button');
     openBtn.type = 'button';
     openBtn.className = 'primary-btn';
-    openBtn.innerHTML = `<span>${s.openFile}</span><span class="kbd-hint">${s.openFileShortcut}</span>`;
+    openBtn.innerHTML =
+      '<span>' + s.openFile + '</span><span class="kbd-hint">' + s.openFileShortcut + '</span>';
     openBtn.addEventListener('click', () => void this.handleOpenDialog());
 
-    dropZone.append(iconBox, pTitle, sTitle, hint, openBtn);
+    const newNoteBtn = document.createElement('button');
+    newNoteBtn.type = 'button';
+    newNoteBtn.className = 'pill-btn';
+    newNoteBtn.innerHTML = ICONS.newDoc + '<span>' + s.newNoteBtn + '</span>';
+    newNoteBtn.addEventListener('click', () => this.startNewDocument());
+
+    const convBtn = document.createElement('button');
+    convBtn.type = 'button';
+    convBtn.className = 'pill-btn';
+    convBtn.innerHTML = ICONS.convert + '<span>' + s.convertBtn + '</span>';
+    convBtn.addEventListener('click', () => this.openConvertView());
+
+    actionsRow.append(openBtn, newNoteBtn, convBtn);
+    dropZone.append(iconBox, pTitle, sTitle, hint, actionsRow);
     card.appendChild(dropZone);
 
     if (this.persisted.recentFiles.length > 0) {
@@ -854,7 +1442,6 @@ export class MdViewApp {
       card.appendChild(recentSec);
     }
 
-    // Subtle non-intrusive default-app helper button
     const defaultRow = document.createElement('div');
     defaultRow.className = 'default-app-row';
 
@@ -886,24 +1473,41 @@ export class MdViewApp {
     opts?: { skipScrollRestore?: boolean },
   ): void {
     this.currentDoc = doc;
-    const savedDir = this.persisted.perFileDirection[normalizeKey(doc.path)];
+    const savedDir = doc.path ? this.persisted.perFileDirection[normalizeKey(doc.path)] : undefined;
     this.directionMode = savedDir === 'ltr' || savedDir === 'rtl' ? savedDir : 'auto';
     this.renderDocument(false, Boolean(opts?.skipScrollRestore));
   }
 
-  private renderDocument(preserveScroll: boolean, skipScrollRestore = false): void {
+  private updateTitleAndHeader(): void {
+    if (!this.currentDoc) return;
+    const mark = this.studio.isDirty() ? ' •' : '';
+    const display = this.currentDoc.fileName + mark;
+    this.filenameEl.textContent = display;
+    void setWindowTitle(display + ' — ' + APP_NAME);
+  }
+
+  private renderDocument(
+    preserveScroll: boolean,
+    skipScrollRestore = false,
+    fromEditorInput = false,
+  ): void {
     if (!this.currentDoc) return;
 
-    const docKey = normalizeKey(this.currentDoc.path);
+    const docKey = normalizeKey(this.currentDoc.path || '__scratch__');
     if (this.lastRenderedDocPath !== docKey) {
       this.copiedHeadingIds.clear();
       this.lastCopiedHeadingId = null;
       this.lastRenderedDocPath = docKey;
     }
 
+    this.homeOpen = false;
     this.emptyStateEl.hidden = true;
+    this.convertPanel.el.hidden = true;
     this.workspaceEl.hidden = false;
     this.docControlsEl.hidden = false;
+    this.splitResizerEl.hidden = this.workspaceMode !== 'split';
+    this.studio.setVisible(this.workspaceMode);
+    this.syncShellViewState();
 
     const result = renderMarkdown(this.currentDoc.content, {
       directionOverride: this.directionMode,
@@ -915,21 +1519,27 @@ export class MdViewApp {
 
     this.currentHeadings = result.headings;
 
-    // Keep Outline always anchored on the physical left; mirror only the document
-    // scroller and rendered article direction for RTL/LTR content.
     this.workspaceEl.dir = 'ltr';
     this.scrollerEl.dir = result.effectiveDirection;
     this.articleEl.dir = result.effectiveDirection;
     this.articleEl.lang = result.effectiveDirection === 'rtl' ? 'fa' : 'en';
     this.articleEl.innerHTML = result.html;
 
-    // Replace any images already flagged invalid during path resolution
-    for (const broken of Array.from(this.articleEl.querySelectorAll('img[data-img-broken="true"]'))) {
+    const editorDir = this.directionMode === 'auto' ? 'auto' : this.directionMode;
+    if (!fromEditorInput) {
+      this.studio.setContent(this.currentDoc.content, editorDir);
+    } else {
+      this.studio.setDirection(editorDir);
+    }
+
+    for (const broken of Array.from(
+      this.articleEl.querySelectorAll('img[data-img-broken="true"]'),
+    )) {
       this.replaceBrokenImage(broken as HTMLImageElement);
     }
 
-    this.filenameEl.textContent = this.currentDoc.fileName;
-    void setWindowTitle(`${this.currentDoc.fileName} — ${APP_NAME}`);
+    this.syncInteractiveCheckboxes();
+    this.updateTitleAndHeader();
     this.syncDirectionButtons();
     this.renderOutline();
 
@@ -954,13 +1564,26 @@ export class MdViewApp {
     card.setAttribute('role', 'img');
     const alt = img.getAttribute('alt')?.trim();
     const label = img.getAttribute('data-fallback-label') || this.strings.imageUnavailable;
-    card.setAttribute('aria-label', alt ? `${alt} — ${label}` : label);
-    card.textContent = alt ? `${alt} — ${label}` : label;
+    card.setAttribute('aria-label', alt ? alt + ' — ' + label : label);
+    card.textContent = alt ? alt + ' — ' + label : label;
     img.replaceWith(card);
+  }
+
+  private resetOutlineCopyState(): void {
+    this.copiedHeadingIds.clear();
+    this.lastCopiedHeadingId = null;
+    this.outlineResetBtn.hidden = true;
+    for (const item of Array.from(
+      this.outlineListEl.querySelectorAll<HTMLElement>('.outline-item'),
+    )) {
+      item.dataset.copied = 'false';
+      item.dataset.lastCopied = 'false';
+    }
   }
 
   private renderOutline(): void {
     this.outlineListEl.innerHTML = '';
+    this.outlineResetBtn.hidden = this.copiedHeadingIds.size === 0;
     if (this.currentHeadings.length === 0) {
       this.outlineEmptyEl.hidden = false;
       return;
@@ -986,7 +1609,17 @@ export class MdViewApp {
       btn.dir = h.dir;
       btn.textContent = h.text;
       btn.title = h.text;
-      btn.addEventListener('click', () => this.scrollToElementId(h.id));
+      btn.addEventListener('click', () => {
+        if (this.workspaceMode !== 'edit') {
+          this.scrollToElementId(h.id);
+        }
+        if (this.workspaceMode !== 'read') {
+          this.studio.jumpToSectionMarkdown(h.sectionMarkdown, h.text);
+        }
+        if (window.innerWidth <= 760 && this.persisted.sidebarOpen) {
+          void this.toggleSidebar();
+        }
+      });
 
       const charCount = h.sectionMarkdown.length;
       const formattedCount = charCount.toLocaleString(
@@ -998,8 +1631,8 @@ export class MdViewApp {
       countEl.textContent = formattedCount;
       countEl.title =
         this.strings.locale === 'fa'
-          ? `${formattedCount} کاراکتر`
-          : `${formattedCount} characters`;
+          ? formattedCount + ' کاراکتر'
+          : formattedCount + ' characters';
 
       const copyBtn = document.createElement('button');
       copyBtn.type = 'button';
@@ -1036,7 +1669,9 @@ export class MdViewApp {
     this.activeOutlineId = activeId;
 
     let activeItem: HTMLElement | null = null;
-    for (const item of Array.from(this.outlineListEl.querySelectorAll<HTMLElement>('.outline-item'))) {
+    for (const item of Array.from(
+      this.outlineListEl.querySelectorAll<HTMLElement>('.outline-item'),
+    )) {
       const isMatch = item.dataset.headingId === activeId;
       item.dataset.active = String(isMatch);
       if (isMatch) activeItem = item;
@@ -1060,14 +1695,14 @@ export class MdViewApp {
   private applySidebarWidth(width: number, persist: boolean): void {
     const clamped = Math.round(Math.min(520, Math.max(220, width)));
     this.persisted.sidebarWidth = clamped;
-    this.sidebarEl.style.setProperty('--sidebar-width', `${clamped}px`);
+    this.sidebarEl.style.setProperty('--sidebar-width', String(clamped) + 'px');
     if (persist && isTauriRuntime()) {
       void updatePreferences({ sidebarWidth: clamped });
     }
   }
 
   private scheduleScrollSave(): void {
-    if (!this.currentDoc) return;
+    if (!this.currentDoc || !this.currentDoc.path) return;
     if (this.scrollSaveTimer !== null) {
       window.clearTimeout(this.scrollSaveTimer);
     }
@@ -1082,7 +1717,7 @@ export class MdViewApp {
       window.clearTimeout(this.scrollSaveTimer);
       this.scrollSaveTimer = null;
     }
-    if (!this.currentDoc) return;
+    if (!this.currentDoc || !this.currentDoc.path) return;
     const top = Math.round(this.scrollerEl.scrollTop);
     const key = normalizeKey(this.currentDoc.path);
     if (!this.persisted.perFileScroll) {
@@ -1120,14 +1755,16 @@ export class MdViewApp {
     this.directionMode = mode;
     this.syncDirectionButtons();
     if (this.currentDoc) {
-      const key = normalizeKey(this.currentDoc.path);
-      if (mode === 'auto') {
-        delete this.persisted.perFileDirection[key];
-      } else {
-        this.persisted.perFileDirection[key] = mode;
-      }
-      if (isTauriRuntime()) {
-        this.persisted = await setFileDirection(this.currentDoc.path, mode);
+      if (this.currentDoc.path) {
+        const key = normalizeKey(this.currentDoc.path);
+        if (mode === 'auto') {
+          delete this.persisted.perFileDirection[key];
+        } else {
+          this.persisted.perFileDirection[key] = mode;
+        }
+        if (isTauriRuntime()) {
+          this.persisted = await setFileDirection(this.currentDoc.path, mode);
+        }
       }
       const prevScroll = this.scrollerEl.scrollTop;
       this.renderDocument(true);
@@ -1153,21 +1790,20 @@ export class MdViewApp {
 
   private async applyTheme(mode: 'auto' | 'light' | 'dark', persist: boolean): Promise<void> {
     this.persisted.theme = mode;
-    const isDark =
-      mode === 'dark' || (mode === 'auto' && Boolean(this.darkMedia?.matches));
+    const isDark = mode === 'dark' || (mode === 'auto' && Boolean(this.darkMedia?.matches));
 
     document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
 
     const s = this.strings;
     if (mode === 'auto') {
       this.themeBtn.innerHTML = ICONS.themeAuto;
-      this.themeBtn.setAttribute('aria-label', `${s.themeButtonTitle}: ${s.themeAuto}`);
+      this.themeBtn.setAttribute('aria-label', s.themeButtonTitle + ': ' + s.themeAuto);
     } else if (mode === 'light') {
       this.themeBtn.innerHTML = ICONS.sun;
-      this.themeBtn.setAttribute('aria-label', `${s.themeButtonTitle}: ${s.themeLight}`);
+      this.themeBtn.setAttribute('aria-label', s.themeButtonTitle + ': ' + s.themeLight);
     } else {
       this.themeBtn.innerHTML = ICONS.moon;
-      this.themeBtn.setAttribute('aria-label', `${s.themeButtonTitle}: ${s.themeDark}`);
+      this.themeBtn.setAttribute('aria-label', s.themeButtonTitle + ': ' + s.themeDark);
     }
 
     if (isTauriRuntime()) {
@@ -1188,20 +1824,20 @@ export class MdViewApp {
     const clamped = Math.min(2.5, Math.max(0.6, Math.round(zoom * 100) / 100));
     this.persisted.zoom = clamped;
     document.documentElement.style.setProperty('--zoom', String(clamped));
-    this.zoomValueBtn.textContent = `${Math.round(clamped * 100)}%`;
+    this.zoomValueBtn.textContent = String(Math.round(clamped * 100)) + '%';
     if (persist && isTauriRuntime()) {
       void updatePreferences({ zoom: clamped });
     }
   }
 
   private setToolbarHidden(hidden: boolean): void {
-    if (!this.currentDoc) hidden = false;
+    if (!this.currentDoc || this.workspaceMode !== 'read' || this.convertOpen) hidden = false;
     this.toolbarHidden = hidden;
-    this.toolbarEl.dataset.hidden = String(hidden);
+    this.toolbarEl.dataset.hidden = 'false';
   }
 
   private openFindBar(): void {
-    if (!this.currentDoc) return;
+    if (!this.currentDoc || this.convertOpen) return;
     this.setToolbarHidden(false);
     this.findBarEl.hidden = false;
     this.findInputEl.focus();
@@ -1263,6 +1899,7 @@ export class MdViewApp {
 
     this.copiedHeadingIds.add(heading.id);
     this.lastCopiedHeadingId = heading.id;
+    this.outlineResetBtn.hidden = false;
 
     for (const item of Array.from(
       this.outlineListEl.querySelectorAll<HTMLElement>('.outline-item'),

@@ -1,4 +1,4 @@
-# Architecture & Engineering Decisions — MDView
+# Architecture & Engineering Decisions — Varaq
 
 This document records the concrete decisions made sequentially across the team roles (Software Architect, RTL/Typography Engineer, Product Designer, Windows Release Engineer, QA Engineer) without blocking on ambiguous specifications.
 
@@ -8,7 +8,7 @@ This document records the concrete decisions made sequentially across the team r
 
 ### 1.1 Frontend Stack: Vite + Strict Vanilla TypeScript
 - **Decision:** Use Vite 8 + strict TypeScript (`vanilla TS`) with no UI framework (no React/Vue/Svelte).
-- **Rationale:** MDView is a read-only viewer where Markdown rendering is string/DOM-pipeline-driven (`markdown-it` → `DOMPurify` → BiDi DOM pass). Skipping framework runtimes keeps the JS bundle at ~304 KB (~109 KB gzipped), minimizes memory footprint per window, and ensures sub-second cold start.
+- **Rationale:** Varaq is a read-only viewer where Markdown rendering is string/DOM-pipeline-driven (`markdown-it` → `DOMPurify` → BiDi DOM pass). Skipping framework runtimes keeps the JS bundle at ~304 KB (~109 KB gzipped), minimizes memory footprint per window, and ensures sub-second cold start.
 
 ### 1.2 Single Config Place for App Renaming
 - **Decision:** `src-tauri/tauri.conf.json` (`productName` and `version`) is the single authoritative configuration source.
@@ -66,17 +66,32 @@ This document records the concrete decisions made sequentially across the team r
 - **Live reload:** `notify` watches the opened file's parent directory (`RecursiveMode::NonRecursive`) filtered by target filename with 140 ms debouncing so editors performing atomic write-and-rename (VS Code, Notepad++, etc.) trigger smooth reloads while preserving `scrollTop`.
 
 ### 3.3 UI Chrome Localization
-- **Decision:** Detect system locale via `sys-locale` (supporting optional `MDVIEW_LOCALE` override for testing). When `fa*`, mirror the entire UI chrome (`dir="rtl"`) and display Persian UI labels; otherwise use English (`dir="ltr"`). Empty state always displays `"Drop a Markdown file here"` in both English and Persian.
+- **Decision:** Detect system locale via `sys-locale` (supporting optional `varaq_LOCALE` override for testing). When `fa*`, mirror the entire UI chrome (`dir="rtl"`) and display Persian UI labels; otherwise use English (`dir="ltr"`). Empty state always displays `"Drop a Markdown file here"` in both English and Persian.
 
 ---
 
 ## 4. Windows Packaging & Distribution
 
 ### 4.1 NSIS (`.exe`) + WiX (`.msi`)
-- **Decision:** Build both NSIS (`MDView_0.1.0_x64-setup.exe`, recommended default) and WiX MSI (`MDView_0.1.0_x64_en-US.msi`), copied to `/dist-installers`.
+- **Decision:** Build both NSIS (`Varaq_0.1.0_x64-setup.exe`, recommended default) and WiX MSI (`Varaq_0.1.0_x64_en-US.msi`), copied to `/dist-installers`.
 - **Install scope:**
   - NSIS defaults to `currentUser` (no UAC/admin prompt required).
   - WiX MSI supports per-user by default with an all-users / per-machine install scope choice (`WixUI_Advanced` / `MSIINSTALLPERUSER`) via custom WiX template/hook so managed enterprise deployments can install per-machine when desired.
 - **WebView2 Bootstrapper Choice:** Selected `downloadBootstrapper` (`silent: true`) over `embedBootstrapper` (+1.8 MB) and `offlineInstaller` (+127 MB). Because Windows 10/11 machines almost universally include WebView2 (and the online bootstrapper fetches it only if absent), `downloadBootstrapper` keeps installers compact (well under 15 MB).
-- **File Associations & Windows Default-App Policy:** Register `.md`, `.markdown`, `.mdown` with ProgID (`MDViewMarkdown`), app icon, and `"Open with MDView"` shell verb, cleaned up cleanly on uninstall. Windows 10/11 protects `UserChoice` hashes to prevent installers from hijacking defaults silently; therefore, users select `"Open with → MDView → Always"` once, assisted by an optional subtle `"Make MDView default for .md"` button on the empty state opening `ms-settings:defaultapps`.
+- **File Associations & Windows Default-App Policy:** Register `.md`, `.markdown`, `.mdown` with ProgID (`VaraqMarkdown`), app icon, and `"Open with Varaq"` shell verb, cleaned up cleanly on uninstall. Windows 10/11 protects `UserChoice` hashes to prevent installers from hijacking defaults silently; therefore, users select `"Open with → Varaq → Always"` once, assisted by an optional subtle `"Make Varaq default for .md"` button on the empty state opening `ms-settings:defaultapps`.
 - **Code Signing:** Builds are unsigned in this environment (documented in `README.md` with exact `tauri.conf.json` signing fields for production certificates).
+
+---
+
+## 5. Varaq v0.3.0 — Studio Editor & Native Rust PDF/EPUB Converter
+
+### 5.1 Product Evolution & Naming
+- **Decision:** Evolve the viewer into **Varaq** (`v0.3.0`), unifying three offline Windows workflows: Persian/BiDi Markdown reading, smart Markdown editing (`Read | Split | Edit`), and native PDF/EPUB-to-Markdown conversion.
+- **Rationale:** Keeping `Read` as the default mode preserves sub-second reading ergonomics, while `Split` and `Edit` reuse the exact same BiDi/RTL rendering pipeline without introducing a framework runtime.
+
+### 5.2 Pure-Rust Native Document Conversion (Zero Python Runtime)
+- **Decision:** Embed `pdf-inspector` (`default-features = false`, omitting heavy OCR/ONNX/PDFium runtimes) and a pure-Rust EPUB converter (`zip` with `deflate-flate2` only) under modular `src-tauri/src/convert/`.
+- **Safety:** Defensive `%PDF-` header check, 100 MB safety cap, `catch_unwind` guard around PDF parsing, background worker thread with cancellation, and non-destructive default (`overwrite = false`) so edited `.md` files are never silently clobbered.
+
+### 5.3 Atomic Save & Watcher Loop Prevention
+- **Decision:** Add audited `save_markdown_file` and `export_html_file` Rust commands with extension allowlisting and atomic temp-write + rename, while briefly suppressing `watcher.rs` per window during self-saves to avoid reload loops.

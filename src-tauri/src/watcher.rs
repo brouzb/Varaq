@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
@@ -12,6 +12,7 @@ use crate::files::read_markdown_document;
 
 struct WatcherEntry {
     stop_tx: Sender<()>,
+    suppress_until: Arc<Mutex<Option<Instant>>>,
     _watcher: RecommendedWatcher,
 }
 
@@ -28,6 +29,16 @@ impl Default for FileWatcherRegistry {
 }
 
 impl FileWatcherRegistry {
+    pub fn suppress_window_briefly(&self, window_label: &str, duration: Duration) {
+        if let Ok(guard) = self.entries.lock() {
+            if let Some(entry) = guard.get(window_label) {
+                if let Ok(mut until) = entry.suppress_until.lock() {
+                    *until = Some(Instant::now() + duration);
+                }
+            }
+        }
+    }
+
     pub fn watch_for_window(
         &self,
         app: AppHandle,
@@ -45,6 +56,7 @@ impl FileWatcherRegistry {
 
         let (notify_tx, notify_rx) = mpsc::channel::<()>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        let suppress_until: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
 
         let name_clone = target_name.clone();
         let watcher_res = notify::recommended_watcher(move |res: notify::Result<Event>| {
@@ -79,6 +91,7 @@ impl FileWatcherRegistry {
 
         let path_str = target_path.to_string_lossy().into_owned();
         let label_for_thread = window_label.clone();
+        let suppress_for_thread = Arc::clone(&suppress_until);
 
         thread::spawn(move || {
             let debounce = Duration::from_millis(140);
@@ -97,14 +110,30 @@ impl FileWatcherRegistry {
 
                 match notify_rx.recv_timeout(timeout) {
                     Ok(()) => {
-                        pending_since = Some(Instant::now());
+                        let suppressed = suppress_for_thread
+                            .lock()
+                            .ok()
+                            .and_then(|g| *g)
+                            .map(|until| Instant::now() < until)
+                            .unwrap_or(false);
+                        if !suppressed {
+                            pending_since = Some(Instant::now());
+                        }
                     }
                     Err(RecvTimeoutError::Timeout) => {
                         if let Some(since) = pending_since {
                             if since.elapsed() >= debounce {
                                 pending_since = None;
-                                if let Ok(doc) = read_markdown_document(&app, &path_str) {
-                                    let _ = app.emit_to(&label_for_thread, "file-changed", doc);
+                                let suppressed = suppress_for_thread
+                                    .lock()
+                                    .ok()
+                                    .and_then(|g| *g)
+                                    .map(|until| Instant::now() < until)
+                                    .unwrap_or(false);
+                                if !suppressed {
+                                    if let Ok(doc) = read_markdown_document(&app, &path_str) {
+                                        let _ = app.emit_to(&label_for_thread, "file-changed", doc);
+                                    }
                                 }
                             }
                         }
@@ -119,6 +148,7 @@ impl FileWatcherRegistry {
                 window_label,
                 WatcherEntry {
                     stop_tx,
+                    suppress_until,
                     _watcher: watcher,
                 },
             );

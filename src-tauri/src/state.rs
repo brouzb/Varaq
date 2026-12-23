@@ -25,6 +25,10 @@ fn default_sidebar_width() -> f64 {
     DEFAULT_SIDEBAR_WIDTH
 }
 
+fn default_overwrite_existing() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecentFileEntry {
@@ -59,6 +63,8 @@ pub struct PersistedState {
     pub sidebar_open: bool,
     #[serde(default = "default_sidebar_width")]
     pub sidebar_width: f64,
+    #[serde(default = "default_overwrite_existing")]
+    pub overwrite_existing: bool,
     #[serde(default)]
     pub window: Option<WindowGeometry>,
 }
@@ -73,6 +79,7 @@ impl Default for PersistedState {
             zoom: default_zoom(),
             sidebar_open: default_sidebar_open(),
             sidebar_width: default_sidebar_width(),
+            overwrite_existing: default_overwrite_existing(),
             window: None,
         }
     }

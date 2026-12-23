@@ -159,7 +159,7 @@ function createMarkdownParser(
   }
 
   // Assign deterministic Unicode slugs, collect outline headings with exact section ranges, and add heading anchors.
-  md.core.ruler.after('inline', 'mdview_headings', (state) => {
+  md.core.ruler.after('inline', 'varaq_headings', (state) => {
     const tokens = state.tokens;
     const rawHeadings: Array<{
       id: string;

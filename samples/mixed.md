@@ -1,6 +1,6 @@
 ---
 title: Mixed Bilingual Document
-author: MDView QA
+author: Varaq QA
 ---
 
 # مستند دوزبانه — Bilingual RTL/LTR Test

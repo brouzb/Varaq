@@ -1,8 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "MDView",
-  "version": "0.2.0",
-  "identifier": "com.mdview.viewer",
+  "productName": "Varaq",
+  "version": "0.3.0",
+  "identifier": "com.varaq.app",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -14,9 +14,9 @@
     "windows": [
       {
         "label": "main",
-        "title": "MDView",
-        "width": 980,
-        "height": 740,
+        "title": "Varaq",
+        "width": 1120,
+        "height": 760,
         "minWidth": 480,
         "minHeight": 380,
         "decorations": true,
@@ -31,8 +31,20 @@
         "script-src": "'self'",
         "style-src": "'self'",
         "font-src": "'self' data:",
-        "img-src": ["'self'", "asset:", "http://asset.localhost", "https://asset.localhost", "data:", "https:", "http:"],
-        "connect-src": ["'self'", "ipc:", "http://ipc.localhost"],
+        "img-src": [
+          "'self'",
+          "asset:",
+          "http://asset.localhost",
+          "https://asset.localhost",
+          "data:",
+          "https:",
+          "http:"
+        ],
+        "connect-src": [
+          "'self'",
+          "ipc:",
+          "http://ipc.localhost"
+        ],
         "object-src": "'none'",
         "base-uri": "'none'",
         "form-action": "'none'",
@@ -43,8 +55,21 @@
         "script-src": "'self' 'unsafe-inline'",
         "style-src": "'self' 'unsafe-inline'",
         "font-src": "'self' data:",
-        "img-src": ["'self'", "asset:", "http://asset.localhost", "https://asset.localhost", "data:", "https:", "http:"],
-        "connect-src": ["'self'", "ipc:", "http://ipc.localhost", "ws://localhost:1420"],
+        "img-src": [
+          "'self'",
+          "asset:",
+          "http://asset.localhost",
+          "https://asset.localhost",
+          "data:",
+          "https:",
+          "http:"
+        ],
+        "connect-src": [
+          "'self'",
+          "ipc:",
+          "http://ipc.localhost",
+          "ws://localhost:1420"
+        ],
         "object-src": "'none'",
         "base-uri": "'none'",
         "form-action": "'none'",
@@ -58,7 +83,10 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
+    "targets": [
+      "nsis",
+      "msi"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -68,11 +96,15 @@
     ],
     "fileAssociations": [
       {
-        "ext": ["md", "markdown", "mdown"],
-        "name": "MDViewMarkdown",
+        "ext": [
+          "md",
+          "markdown",
+          "mdown"
+        ],
+        "name": "VaraqMarkdown",
         "description": "Markdown Document",
         "mimeType": "text/markdown",
-        "role": "Viewer"
+        "role": "Editor"
       }
     ],
     "windows": {
@@ -94,5 +126,6 @@
         "template": "windows/custom.wxs"
       }
     }
-  }
+  },
+  "mainBinaryName": "Varaq"
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MdViewApp } from './app';
+import { VaraqApp } from './app';
 
-describe('MdViewApp outline placement, section copy, char count, and last-copied state', () => {
+describe('VaraqApp outline placement, section copy, char count, and last-copied state', () => {
   it('keeps outline on the left, shows char counts, and highlights the last copied section distinctly', async () => {
     const writeText = vi.fn(async (_text: string) => {});
     Object.defineProperty(navigator, 'clipboard', {
@@ -11,7 +11,7 @@ describe('MdViewApp outline placement, section copy, char count, and last-copied
 
     const mount = document.createElement('div');
     document.body.appendChild(mount);
-    const app = new MdViewApp(mount);
+    const app = new VaraqApp(mount);
     await app.init();
 
     app.renderOpenedDocument({

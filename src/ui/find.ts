@@ -74,24 +74,24 @@ export class FindController {
     this.ranges = [];
     this.activeIndex = -1;
     if (typeof CSS !== 'undefined' && 'highlights' in CSS) {
-      CSS.highlights.delete('mdview-find');
-      CSS.highlights.delete('mdview-find-active');
+      CSS.highlights.delete('varaq-find');
+      CSS.highlights.delete('varaq-find-active');
     }
   }
 
   private syncHighlights(scrollIntoView: boolean): void {
     if (typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined') {
       const allHighlight = new Highlight(...this.ranges);
-      CSS.highlights.set('mdview-find', allHighlight);
+      CSS.highlights.set('varaq-find', allHighlight);
 
       if (this.activeIndex >= 0 && this.activeIndex < this.ranges.length) {
         const activeRange = this.ranges[this.activeIndex];
-        CSS.highlights.set('mdview-find-active', new Highlight(activeRange));
+        CSS.highlights.set('varaq-find-active', new Highlight(activeRange));
         if (scrollIntoView) {
           this.scrollRangeIntoView(activeRange);
         }
       } else {
-        CSS.highlights.delete('mdview-find-active');
+        CSS.highlights.delete('varaq-find-active');
       }
     } else if (scrollIntoView && this.activeIndex >= 0) {
       this.scrollRangeIntoView(this.ranges[this.activeIndex]);

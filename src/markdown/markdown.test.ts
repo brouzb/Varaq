@@ -34,7 +34,7 @@ author: Ali
 title: Guide
 ---
 # English Guide
-Welcome to MDView.`;
+Welcome to Varaq.`;
     expect(detectDocumentDirection(englishDoc)).toBe('ltr');
   });
 
