@@ -16,10 +16,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -54,21 +54,25 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          $ErrorActionPreference = 'Continue'
           $tag = '${{ github.ref_name }}'
-          $assets = gh release view $tag --json assets --jq '.assets | length' 2>$null
-          if ($LASTEXITCODE -eq 0 -and [int]$assets -gt 0) {
-            "skip=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          $repo = '${{ github.repository }}'
+          $assets = gh release view $tag --repo $repo --json assets --jq '.assets | length' 2>$null
+          if ($LASTEXITCODE -eq 0 -and ($assets -as [int]) -gt 0) {
+            "skip=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           } else {
-            "skip=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            "skip=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           }
+          $global:LASTEXITCODE = 0
+          exit 0
 
       - name: Checkout
         if: steps.check_rel.outputs.skip != 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
         if: steps.check_rel.outputs.skip != 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
